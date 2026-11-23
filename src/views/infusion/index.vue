@@ -251,11 +251,16 @@
         </el-form-item>
 
         <el-form-item label="给药用法" prop="usageType">
-          <el-select v-model="addForm.usageType" placeholder="选择用法" allow-create filterable style="width: 100%">
+          <el-select
+            v-model="addForm.usageType"
+            placeholder="选择用法或直接输入自定义给药途径"
+            allow-create
+            filterable
+            clearable
+            style="width: 100%"
+          >
             <el-option label="ivg (静滴)" value="ivg" />
             <el-option label="ibn (静推)" value="ibn" />
-            <el-option label="iv drip (静脉滴注)" value="iv drip" />
-            <el-option label="维持液" value="维持液" />
           </el-select>
         </el-form-item>
 

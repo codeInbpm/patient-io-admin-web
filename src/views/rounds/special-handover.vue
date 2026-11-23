@@ -240,7 +240,7 @@
                   @close="removeBedTag(pipeMaintFluidList, idx)"
                   class="bed-chip"
                 >
-                  {{ item.bedNo }} {{ item.patientName }}
+                  {{ item.bedNo }} {{ item.patientName }}<span v-if="item.drug || item.time"> ({{ [item.time, item.drug].filter(Boolean).join(' ') }})</span>
                 </el-tag>
                 <el-button
                   v-if="recordData.status !== 'LOCKED'"
@@ -248,7 +248,7 @@
                   :icon="Plus"
                   circle
                   class="action-btn"
-                  @click="openAddPipeDialog('maintFluid', '维持液', pipeMaintFluidList)"
+                  @click="openAddMaintFluidDialog"
                 />
               </div>
             </td>
@@ -606,6 +606,16 @@
             <el-input v-model="laxativeName" placeholder="如 复方聚乙二醇电解质散" />
           </el-form-item>
         </template>
+
+        <!-- 维持液用药输入项 -->
+        <template v-if="dialogType === 'maintFluid'">
+          <el-form-item label="用药时间" required>
+            <el-time-picker v-model="maintFluidTime" format="HH:mm" value-format="HH:mm" placeholder="几点用的药 (如 14:00)" style="width: 100%" />
+          </el-form-item>
+          <el-form-item label="使用药品" required>
+            <el-input v-model="maintFluidDrug" placeholder="具体用的什么药 (如: 0.9%氯化钠250ml+氯化钾)" />
+          </el-form-item>
+        </template>
       </el-form>
 
       <template #footer>
@@ -767,6 +777,8 @@ const sugarVal = ref<number>(10.5);
 const urineVal = ref<number>(200);
 const laxativeTime = ref<string>('14:00');
 const laxativeName = ref<string>('复方聚乙二醇');
+const maintFluidTime = ref<string>('14:00');
+const maintFluidDrug = ref<string>('');
 
 // 交班指定接班人弹窗
 const handoverSubmitDialogVisible = ref<boolean>(false);
@@ -804,7 +816,10 @@ const formatDateTime = (dtStr: string) => {
 
 const formatPipeBeds = (list: any[]) => {
   if (!list || list.length === 0) return '—';
-  return list.map(item => `${item.bedNo}${item.patientName ? `(${item.patientName})` : ''}`).join('、');
+  return list.map(item => {
+    const extra = (item.drug || item.time) ? `(${[item.time, item.drug].filter(Boolean).join(' ')})` : '';
+    return `${item.bedNo}${item.patientName ? `(${item.patientName})` : ''}${extra ? ` ${extra}` : ''}`;
+  }).join('、');
 };
 
 const removeBedTag = (list: any[], idx: number) => {
@@ -827,6 +842,19 @@ const openAddPipeDialog = (key: string, name: string, listRef: any[]) => {
   dialogTitle.value = `添加【${name}】病患`;
   targetPipeList = listRef;
   selectedPatientId.value = patientList.value[0]?.id;
+  dialogVisible.value = true;
+};
+
+// 打开添加维持液弹窗（需录入具体药品和用药时间）
+const openAddMaintFluidDialog = () => {
+  dialogType.value = 'maintFluid';
+  dialogTitle.value = '添加【维持液】病患及用药信息';
+  targetPipeList = null;
+  selectedPatientId.value = patientList.value[0]?.id;
+  const now = new Date();
+  const pad = (n: number) => (n < 10 ? '0' + n : n);
+  maintFluidTime.value = `${pad(now.getHours())}:${pad(now.getMinutes())}`;
+  maintFluidDrug.value = '';
   dialogVisible.value = true;
 };
 
@@ -865,6 +893,16 @@ const confirmAddRecord = () => {
       return;
     }
     targetPipeList.push(baseItem);
+  } else if (dialogType.value === 'maintFluid') {
+    if (!maintFluidDrug.value.trim()) {
+      ElMessage.warning('请输入具体使用的药品名称');
+      return;
+    }
+    pipeMaintFluidList.value.push({
+      ...baseItem,
+      drug: maintFluidDrug.value.trim(),
+      time: maintFluidTime.value || ''
+    });
   } else if (dialogType.value === 'leave') {
     const exists = leaveList.value.some((i: any) => i.patientId === p.id);
     if (!exists) leaveList.value.push(baseItem);
@@ -1112,7 +1150,10 @@ const printPage = () => {
 
   const renderBedTags = (list: any[]) => {
     if (!list || list.length === 0) return '—';
-    return list.map(i => `<span class="tag">${i.bedNo} ${i.patientName || ''}</span>`).join(' ');
+    return list.map(i => {
+      const extra = (i.drug || i.time) ? ` (${[i.time, i.drug].filter(Boolean).join(' ')})` : '';
+      return `<span class="tag">${i.bedNo} ${i.patientName || ''}${extra}</span>`;
+    }).join(' ');
   };
 
   const renderLaxativeTags = (list: any[]) => {
