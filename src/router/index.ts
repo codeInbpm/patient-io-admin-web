@@ -23,6 +23,24 @@ const routes: RouteRecordRaw[] = [
         meta: { title: '夜查房登记表' }
       },
       {
+        path: '/special-handover',
+        name: 'SpecialHandover',
+        component: () => import('../views/rounds/special-handover.vue'),
+        meta: { title: '每日特殊交接班登记簿' }
+      },
+      {
+        path: '/special-handover-history',
+        name: 'SpecialHandoverHistory',
+        component: () => import('../views/rounds/special-handover-history.vue'),
+        meta: { title: '特殊交接班历史清册' }
+      },
+      {
+        path: '/infusion',
+        name: 'Infusion',
+        component: () => import('../views/infusion/index.vue'),
+        meta: { title: '患者补液监护管理' }
+      },
+      {
         path: '/hospital',
         name: 'Hospital',
         component: () => import('../views/hospital/index.vue'),

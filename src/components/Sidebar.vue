@@ -19,6 +19,24 @@
         <span>夜查房登记 (交接班)</span>
       </el-menu-item>
 
+      <!-- 每日交接班特殊记录登记簿 -->
+      <el-menu-item index="/special-handover">
+        <el-icon><DocumentCopy /></el-icon>
+        <span>每日特殊交接班簿</span>
+      </el-menu-item>
+
+      <!-- 特殊交接班历史清册 (独立界面) -->
+      <el-menu-item index="/special-handover-history">
+        <el-icon><Notebook /></el-icon>
+        <span>交接班历史清册</span>
+      </el-menu-item>
+
+      <!-- 患者补液（打吊瓶）监护管理 -->
+      <el-menu-item index="/infusion">
+        <el-icon><FirstAidKit /></el-icon>
+        <span>患者补液监护管理</span>
+      </el-menu-item>
+
       <!-- 仅平台超级管理员可见 -->
       <el-menu-item index="/hospital" v-if="userRole === 'SUPER_ADMIN'">
         <el-icon><OfficeBuilding /></el-icon>
@@ -59,6 +77,9 @@ import { useRoute } from 'vue-router';
 import {
   DataAnalysis,
   Tickets,
+  DocumentCopy,
+  Notebook,
+  FirstAidKit,
   OfficeBuilding,
   Grid,
   Compass,
