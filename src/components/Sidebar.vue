@@ -37,6 +37,12 @@
         <span>患者补液监护管理</span>
       </el-menu-item>
 
+      <!-- 补液药品字典（护士端药名联想词库） -->
+      <el-menu-item index="/drug">
+        <el-icon><Box /></el-icon>
+        <span>补液药品字典</span>
+      </el-menu-item>
+
       <!-- 仅平台超级管理员可见 -->
       <el-menu-item index="/hospital" v-if="userRole === 'SUPER_ADMIN'">
         <el-icon><OfficeBuilding /></el-icon>
@@ -80,6 +86,7 @@ import {
   DocumentCopy,
   Notebook,
   FirstAidKit,
+  Box,
   OfficeBuilding,
   Grid,
   Compass,

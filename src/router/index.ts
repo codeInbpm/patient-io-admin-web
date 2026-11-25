@@ -41,6 +41,12 @@ const routes: RouteRecordRaw[] = [
         meta: { title: '患者补液监护管理' }
       },
       {
+        path: '/drug',
+        name: 'DrugDict',
+        component: () => import('../views/drug/index.vue'),
+        meta: { title: '补液药品字典' }
+      },
+      {
         path: '/hospital',
         name: 'Hospital',
         component: () => import('../views/hospital/index.vue'),
