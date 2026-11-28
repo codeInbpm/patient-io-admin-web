@@ -6,6 +6,7 @@ import * as ElementPlusIconsVue from '@element-plus/icons-vue';
 
 import App from './App.vue';
 import router from './router';
+import { perm } from './directives/perm';
 import './style.css';
 
 const app = createApp(App);
@@ -15,6 +16,7 @@ for (const [key, component] of Object.entries(ElementPlusIconsVue)) {
   app.component(key, component);
 }
 
+app.directive('perm', perm);
 app.use(createPinia());
 app.use(router);
 app.use(ElementPlus);

@@ -29,18 +29,14 @@
         <el-form-item label="人群类别：">
           <el-select v-model="filterType" placeholder="全部类型" clearable style="width: 120px;">
             <el-option label="全部类型" value="" />
-            <el-option label="成人" value="ADULT" />
-            <el-option label="👶 婴儿" value="INFANT" />
+            <el-option v-for="o in dictOptions('patient_type')" :key="o.value" :label="o.label" :value="o.value" />
           </el-select>
         </el-form-item>
 
         <el-form-item label="护理级别：">
           <el-select v-model="filterNursingLevel" placeholder="全部级别" clearable style="width: 120px;">
             <el-option label="全部级别" value="" />
-            <el-option label="特级护理" value="SPECIAL" />
-            <el-option label="一级护理" value="LEVEL_1" />
-            <el-option label="二级护理" value="LEVEL_2" />
-            <el-option label="三级护理" value="LEVEL_3" />
+            <el-option v-for="o in dictOptions('nursing_level')" :key="o.value" :label="o.label" :value="o.value" />
           </el-select>
         </el-form-item>
 
@@ -73,7 +69,7 @@
               护理: {{ formatNursingLevel(filterNursingLevel) }}
             </el-tag>
             <el-tag v-if="filterAdmissionType" type="warning" closable @close="filterAdmissionType=''" style="margin-left: 8px;">
-              类别: {{ filterAdmissionType === 'EMERGENCY' ? '急诊' : '平诊' }}
+              类别: {{ dictLabel('admission_type', filterAdmissionType, '平诊') }}
             </el-tag>
             <el-tag v-if="filterTube === 1" type="warning" closable @close="filterTube=''" style="margin-left: 8px;">
               留置管路患者
@@ -93,7 +89,7 @@
       </template>
 
       <el-table 
-        :data="filteredPatientList" 
+        :data="pagedPatientList" 
         :cell-class-name="getTableCellClass"
         border 
         stripe 
@@ -103,7 +99,7 @@
         <el-table-column prop="hospitalNo" label="住院号" width="130" />
         <el-table-column prop="patientName" label="病患姓名" width="120">
           <template #default="{ row }">
-            <strong class="text-blue">👤 {{ row.patientName }}</strong>
+            <span class="name-link" @click="openOverview(row)">{{ row.patientName }}</span>
           </template>
         </el-table-column>
 
@@ -124,7 +120,7 @@
         <el-table-column prop="patientType" label="群体类别" width="90" align="center">
           <template #default="{ row }">
             <el-tag :type="row.patientType === 'INFANT' ? 'warning' : 'primary'" size="small">
-              {{ row.patientType === 'INFANT' ? '👶 婴儿' : '成人' }}
+              {{ dictLabel('patient_type', row.patientType, '成人') }}
             </el-tag>
           </template>
         </el-table-column>
@@ -132,7 +128,7 @@
         <el-table-column prop="admissionType" label="入院途径" width="90" align="center">
           <template #default="{ row }">
             <el-tag :type="row.admissionType === 'EMERGENCY' ? 'danger' : 'info'" size="small">
-              {{ row.admissionType === 'EMERGENCY' ? '急诊' : '平诊' }}
+              {{ dictLabel('admission_type', row.admissionType, '平诊') }}
             </el-tag>
           </template>
         </el-table-column>
@@ -211,7 +207,7 @@
           </template>
         </el-table-column>
 
-        <el-table-column label="管理操作" width="220" align="center">
+        <el-table-column label="管理操作" width="220" align="center" fixed="right">
           <template #default="{ row }">
             <el-button link type="primary" @click="handleEdit(row)">编辑</el-button>
             <el-button link type="warning" @click="handleDischarge(row)">办理出院</el-button>
@@ -219,7 +215,20 @@
           </template>
         </el-table-column>
       </el-table>
+
+      <div class="pager-bar" v-if="filteredPatientList.length > pageSize">
+        <span class="pager-info">共 {{ filteredPatientList.length }} 位，当前第 {{ currentPage }} / {{ totalPages }} 页</span>
+        <el-pagination
+          background
+          layout="prev, pager, next"
+          :total="filteredPatientList.length"
+          :page-size="pageSize"
+          v-model:current-page="currentPage"
+        />
+      </div>
     </el-card>
+
+    <PatientDrawer v-model="drawerVisible" :patient-id="drawerPatientId" />
 
     <!-- 录入/编辑病患对话框 -->
     <el-dialog v-model="dialogVisible" :title="form.id ? '编辑住院病患档案' : '录入住院病患档案'" width="580px">
@@ -257,16 +266,14 @@
           <el-col :span="12">
             <el-form-item label="群体类别">
               <el-select v-model="form.patientType" style="width:100%">
-                <el-option label="成人" value="ADULT" />
-                <el-option label="👶 婴儿" value="INFANT" />
+                <el-option v-for="o in dictOptions('patient_type')" :key="o.value" :label="o.label" :value="o.value" />
               </el-select>
             </el-form-item>
           </el-col>
           <el-col :span="12">
             <el-form-item label="入院方式">
               <el-select v-model="form.admissionType" style="width:100%">
-                <el-option label="平诊" value="ROUTINE" />
-                <el-option label="急诊" value="EMERGENCY" />
+                <el-option v-for="o in dictOptions('admission_type')" :key="o.value" :label="o.label" :value="o.value" />
               </el-select>
             </el-form-item>
           </el-col>
@@ -298,10 +305,7 @@
           <el-col :span="12">
             <el-form-item label="护理级别">
               <el-select v-model="form.nursingLevel" style="width:100%">
-                <el-option label="特级护理" value="SPECIAL" />
-                <el-option label="一级护理" value="LEVEL_1" />
-                <el-option label="二级护理" value="LEVEL_2" />
-                <el-option label="三级护理" value="LEVEL_3" />
+                <el-option v-for="o in dictOptions('nursing_level')" :key="o.value" :label="o.label" :value="o.value" />
               </el-select>
             </el-form-item>
           </el-col>
@@ -314,9 +318,9 @@
 
         <el-form-item label="留置管路">
           <el-checkbox-group v-model="selectedTubes">
-            <el-checkbox label="CATHER">留置导尿管</el-checkbox>
-            <el-checkbox label="GASTRIC">胃肠减压管</el-checkbox>
-            <el-checkbox label="DRAINAGE">引流管(胸/腹腔)</el-checkbox>
+            <el-checkbox v-for="o in dictOptions('drainage_tube')" :key="o.value" :label="o.value">
+              {{ o.label }}
+            </el-checkbox>
           </el-checkbox-group>
         </el-form-item>
 
@@ -324,7 +328,13 @@
           <el-date-picker v-model="form.admissionDate" type="date" value-format="YYYY-MM-DD" style="width:100%" />
         </el-form-item>
         <el-form-item label="临床诊断">
-          <el-input v-model="form.diagnosis" type="textarea" placeholder="如：胃癌术后、胆囊结石伴急性胆囊炎" />
+          <el-autocomplete
+            v-model="form.diagnosis"
+            :fetch-suggestions="queryDiagnosisSuggestions"
+            placeholder="选择常用诊断，或直接输入其它诊断"
+            clearable
+            style="width:100%"
+          />
         </el-form-item>
       </el-form>
       <template #footer>
@@ -340,11 +350,47 @@ import { ref, reactive, computed, onMounted, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import request from '../../utils/request';
+import { useDict } from '../../utils/dict';
+import PatientDrawer from '../../components/PatientDrawer.vue';
 
 const route = useRoute();
 
+// 下拉选项统一来自数据字典（字典维护菜单可增删改）
+const { options: dictOptions, label: dictLabel } = useDict(
+  'patient_type',
+  'admission_type',
+  'nursing_level',
+  'drainage_tube',
+  'diagnosis'
+);
+
+const queryDiagnosisSuggestions = (keyword: string, cb: (arg: any[]) => void) => {
+  const kw = (keyword || '').trim().toLowerCase();
+  const list = dictOptions('diagnosis')
+    .filter((o: any) => !kw || o.label.toLowerCase().includes(kw))
+    .map((o: any) => ({ value: o.label }));
+  cb(list);
+};
+
 const wardList = ref<any[]>([]);
 const selectedWardId = ref<number | null>(null);
+
+// 患者 360 抽屉
+const drawerVisible = ref(false);
+const drawerPatientId = ref<number | null>(null);
+const openOverview = (row: any) => {
+  drawerPatientId.value = row.id;
+  drawerVisible.value = true;
+};
+
+// 表格分页（病房动辄 40+ 人，一屏铺满滚动体验很差）
+const currentPage = ref(1);
+const pageSize = ref(20);
+const totalPages = computed(() => Math.max(1, Math.ceil(filteredPatientList.value.length / pageSize.value)));
+const pagedPatientList = computed(() => {
+  const start = (currentPage.value - 1) * pageSize.value;
+  return filteredPatientList.value.slice(start, start + pageSize.value);
+});
 const patientList = ref<any[]>([]);
 const emptyBeds = ref<any[]>([]);
 const selectedTubes = ref<string[]>([]);
@@ -438,25 +484,15 @@ const form = reactive({
   diagnosis: ''
 });
 
-const formatNursingLevel = (lvl: string) => {
-  const map: Record<string, string> = {
-    SPECIAL: '特级护理',
-    LEVEL_1: '一级护理',
-    LEVEL_2: '二级护理',
-    LEVEL_3: '三级护理'
-  };
-  return map[lvl] || '二级';
-};
+const formatNursingLevel = (lvl: string) => dictLabel('nursing_level', lvl, '二级护理');
 
 const formatTubes = (tubesStr: string) => {
   if (!tubesStr) return '无';
-  const arr = tubesStr.split(',');
-  const labelMap: Record<string, string> = {
-    CATHER: '导尿管',
-    GASTRIC: '胃管',
-    DRAINAGE: '引流管'
-  };
-  return arr.map(t => labelMap[t] || t).join('、');
+  return tubesStr
+    .split(',')
+    .filter(Boolean)
+    .map(t => dictLabel('drainage_tube', t, t))
+    .join('、');
 };
 
 const applyQueryParams = () => {
@@ -661,9 +697,20 @@ const handleExportExcel = async () => {
   }
 };
 
+// 筛选后结果变少时回到第一页，避免停在空白页
+watch(filteredPatientList, () => {
+  if (currentPage.value > totalPages.value) currentPage.value = 1;
+});
+
 onMounted(async () => {
   await fetchWards();
   await fetchPatients();
+  // 从告警中心/看板带 patientId 进来时，直接打开该患者的 360
+  const openId = Number(route.query.openId || 0);
+  if (openId) {
+    drawerPatientId.value = openId;
+    drawerVisible.value = true;
+  }
 });
 </script>
 
@@ -693,6 +740,25 @@ onMounted(async () => {
   gap: 6px;
 }
 
+.name-link {
+  color: #0ea5e9;
+  font-weight: 600;
+  cursor: pointer;
+  border-bottom: 1px dashed transparent;
+}
+.name-link:hover {
+  border-bottom-color: #0ea5e9;
+}
+.pager-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 4px 2px;
+}
+.pager-info {
+  font-size: 12px;
+  color: #6b7280;
+}
 .table {
   width: 100%;
 }

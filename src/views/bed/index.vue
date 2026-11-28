@@ -285,6 +285,9 @@ import { ref, reactive, computed, onMounted, watch } from 'vue';
 import { useRouter, useRoute } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import request from '../../utils/request';
+import { useDict } from '../../utils/dict';
+
+const { label: dictLabel } = useDict('nursing_level');
 
 const router = useRouter();
 const route = useRoute();
@@ -373,15 +376,7 @@ const groupedRooms = computed(() => {
   }));
 });
 
-const formatNursingLevel = (lvl: string) => {
-  const map: Record<string, string> = {
-    SPECIAL: '特级护理',
-    LEVEL_1: '一级护理',
-    LEVEL_2: '二级护理',
-    LEVEL_3: '三级护理'
-  };
-  return map[lvl] || '在院';
-};
+const formatNursingLevel = (lvl: string) => dictLabel('nursing_level', lvl, '在院');
 
 const fetchWards = async () => {
   const res = (await request.get('/wards/list')) as any;

@@ -584,9 +584,7 @@
         <el-form-item v-if="dialogType === 'sugar'" label="血糖" required>
           <div style="display: flex; gap: 8px;">
             <el-select v-model="sugarType" style="width: 120px;">
-              <el-option label="空腹" value="空腹" />
-              <el-option label="餐后2h" value="餐后2h" />
-              <el-option label="随机" value="随机" />
+              <el-option v-for="o in dictOptions('blood_sugar_type')" :key="o.value" :label="o.label" :value="o.value" />
             </el-select>
             <el-input-number v-model="sugarVal" :min="1" :max="40" :step="0.5" :precision="1" />
           </div>
@@ -603,7 +601,13 @@
             <el-time-picker v-model="laxativeTime" format="HH:mm" value-format="HH:mm" placeholder="如 14:00" />
           </el-form-item>
           <el-form-item label="药物名称" required>
-            <el-input v-model="laxativeName" placeholder="如 复方聚乙二醇电解质散" />
+            <el-autocomplete
+              v-model="laxativeName"
+              :fetch-suggestions="queryLaxativeSuggestions"
+              placeholder="选择常用泻药，或直接输入药名"
+              clearable
+              style="width: 100%"
+            />
           </el-form-item>
         </template>
 
@@ -613,7 +617,14 @@
             <el-time-picker v-model="maintFluidTime" format="HH:mm" value-format="HH:mm" placeholder="几点用的药 (如 14:00)" style="width: 100%" />
           </el-form-item>
           <el-form-item label="使用药品" required>
-            <el-input v-model="maintFluidDrug" placeholder="具体用的什么药 (如: 0.9%氯化钠250ml+氯化钾)" />
+            <el-autocomplete
+              v-model="maintFluidDrug"
+              :fetch-suggestions="queryDrugNameSuggestions"
+              :debounce="250"
+              placeholder="输入药名或拼音首字母，从药品字典选择"
+              clearable
+              style="width: 100%"
+            />
           </el-form-item>
         </template>
       </el-form>
@@ -712,6 +723,35 @@ import { useRoute, useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { Refresh, DocumentCopy, Printer, Plus, Close, Notebook } from '@element-plus/icons-vue';
 import request from '../../utils/request';
+import { useDict } from '../../utils/dict';
+
+// 血糖时点、常用泻药走数据字典；维持液药品直接联想补液药品字典
+const { options: dictOptions } = useDict('blood_sugar_type', 'laxative_drug');
+
+const queryLaxativeSuggestions = (keyword: string, cb: (arg: any[]) => void) => {
+  const kw = (keyword || '').trim().toLowerCase();
+  cb(
+    dictOptions('laxative_drug')
+      .filter((o: any) => !kw || o.label.toLowerCase().includes(kw))
+      .map((o: any) => ({ value: o.label }))
+  );
+};
+
+const queryDrugNameSuggestions = async (keyword: string, cb: (arg: any[]) => void) => {
+  const kw = (keyword || '').trim();
+  if (!kw) {
+    cb([]);
+    return;
+  }
+  try {
+    const res = (await request.get('/dict/drugs/search', { params: { kw, limit: 10 } })) as any;
+    cb((res || []).map((d: any) => ({
+      value: d.spec ? `${d.genericName} ${d.spec}` : d.genericName
+    })));
+  } catch (e) {
+    cb([]);
+  }
+};
 
 const route = useRoute();
 const router = useRouter();

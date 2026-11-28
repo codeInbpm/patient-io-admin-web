@@ -192,16 +192,48 @@
           <el-input v-model="form.tradeName" placeholder="选填，如 罗氏芬" />
         </el-form-item>
         <el-form-item label="剂型">
-          <el-input v-model="form.dosageForm" placeholder="选填，如 注射剂、粉针剂" />
+          <el-select
+            v-model="form.dosageForm"
+            placeholder="选择剂型或直接输入"
+            allow-create
+            filterable
+            clearable
+            style="width: 100%"
+          >
+            <el-option v-for="o in dictOptions('drug_dosage_form')" :key="o.value" :label="o.label" :value="o.value" />
+          </el-select>
         </el-form-item>
         <el-form-item label="单位">
-          <el-input v-model="form.unit" placeholder="选填，如 支、瓶、袋" />
+          <el-select
+            v-model="form.unit"
+            placeholder="选择单位或直接输入"
+            allow-create
+            filterable
+            clearable
+            style="width: 100%"
+          >
+            <el-option v-for="o in dictOptions('drug_unit')" :key="o.value" :label="o.label" :value="o.value" />
+          </el-select>
         </el-form-item>
         <el-form-item label="默认剂量">
           <el-input v-model="form.defaultDose" placeholder="选填，如 2g" />
         </el-form-item>
         <el-form-item label="给药途径">
-          <el-input v-model="form.route" placeholder="选填，如 ivg、iv、po" />
+          <el-select
+            v-model="form.route"
+            placeholder="选择给药途径或直接输入"
+            allow-create
+            filterable
+            clearable
+            style="width: 100%"
+          >
+            <el-option
+              v-for="o in dictOptions('drug_route')"
+              :key="o.value"
+              :label="`${o.label} (${o.value})`"
+              :value="o.value"
+            />
+          </el-select>
         </el-form-item>
         <el-form-item label="高警示">
           <el-switch v-model="form.isHighAlert" :active-value="1" :inactive-value="0" />
@@ -283,6 +315,9 @@ import { ref, reactive, computed, onMounted } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { Plus, Search, Refresh, RefreshLeft, MagicStick, Filter } from '@element-plus/icons-vue';
 import request from '../../utils/request';
+import { useDict } from '../../utils/dict';
+
+const { options: dictOptions } = useDict('drug_dosage_form', 'drug_unit', 'drug_route');
 
 interface DrugRow {
   id: number;

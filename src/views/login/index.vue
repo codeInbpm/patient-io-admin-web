@@ -25,12 +25,8 @@
           </el-input>
         </el-form-item>
 
-        <div class="preset-box">
-          <span class="preset-tip">快捷测试账号：</span>
-          <el-button link type="primary" size="small" @click="fill('admin')">超级管理员</el-button>
-          <el-button link type="success" size="small" @click="fill('hosp1')">一院管理员</el-button>
-          <el-button link type="danger" size="small" @click="fill('nurse_head')">张洁护士长</el-button>
-          <el-button link type="primary" size="small" @click="fill('nurse_duty')">李丽护士</el-button>
+        <div class="role-note">
+          本系统对平台管理员、医院管理员、护理部/质控、科主任、护士长、办公护士、审计员开放；责任护士请使用小程序端。
         </div>
 
         <div class="login-btn">
@@ -49,38 +45,20 @@ import { useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import { User, Lock } from '@element-plus/icons-vue';
 import request from '../../utils/request';
+import { setPermissions } from '../../utils/auth';
 
 const router = useRouter();
 const loginForm = ref();
 const loading = ref(false);
 
 const param = reactive({
-  username: 'admin',
+  username: '',
   password: ''
 });
 
 const rules = {
   username: [{ required: true, message: '请输入管理员账号', trigger: 'blur' }],
   password: [{ required: true, message: '请输入密码', trigger: 'blur' }]
-};
-
-const fill = (type: string) => {
-  if (type === 'admin') {
-    param.username = 'admin';
-    param.password = '123456';
-  } else if (type === 'hosp1') {
-    param.username = 'hosp1_admin';
-    param.password = '123456';
-  } else if (type === 'nurse_head') {
-    param.username = '100001';
-    param.password = '123456';
-  } else if (type === 'nurse_duty') {
-    param.username = '100002';
-    param.password = '123456';
-  } else {
-    param.username = 'hosp2_admin';
-    param.password = '123456';
-  }
 };
 
 const submitForm = () => {
@@ -90,6 +68,7 @@ const submitForm = () => {
     try {
       const res = (await request.post('/admin/auth/login', param)) as any;
       localStorage.setItem('admin_token', res.token);
+      localStorage.setItem('admin_user_id', res.userId ? String(res.userId) : '');
       localStorage.setItem('admin_role', res.role);
       localStorage.setItem('admin_real_name', res.realName);
       localStorage.setItem('admin_username', res.username);
@@ -98,6 +77,11 @@ const submitForm = () => {
       localStorage.setItem('admin_ward_id', res.wardId ? String(res.wardId) : '');
       localStorage.setItem('admin_ward_name', res.wardName || '');
       localStorage.setItem('admin_building', res.building || res.department || '');
+
+      // 权限快照：登录响应里已带，无需再请求 /me
+      setPermissions(res.permissions, res.roleCodes);
+      localStorage.setItem('admin_user_type', res.userType || (res.role === 'SUPER_ADMIN' || res.role === 'HOSPITAL_ADMIN' ? 'ADMIN' : 'NURSE'));
+      localStorage.setItem('admin_perms_loaded', '1');
 
       // 护士或医院管理员登录：默认选中其所属医院（满足图1需求）
       if (res.hospitalId) {
@@ -146,15 +130,15 @@ const submitForm = () => {
 .ms-content {
   padding: 30px 30px;
 }
-.preset-box {
-  margin-bottom: 20px;
-  font-size: 13px;
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-}
-.preset-tip {
+.role-note {
+  margin-bottom: 18px;
+  font-size: 12px;
+  line-height: 1.6;
   color: #6b7280;
+  background: #f8fafc;
+  border-left: 2px solid #cbd5e1;
+  padding: 8px 10px;
+  border-radius: 0 4px 4px 0;
 }
 .login-btn {
   margin-top: 10px;

@@ -58,7 +58,7 @@
         <template #default="{ row }">
           <div class="expand-detail">
             <div class="expand-title">
-              <span>🩺 <strong>{{ row.realName }}</strong>（{{ row.role === 'HEAD_NURSE' ? '护士长' : '责任护士' }}）当前管辖的在床病患明细：</span>
+              <span>🩺 <strong>{{ row.realName }}</strong>（{{ dictLabel('nurse_role', row.role, '责任护士') }}）当前管辖的在床病患明细：</span>
             </div>
             <div v-if="row.assignedPatients && row.assignedPatients.length > 0">
               <el-table :data="row.assignedPatients" size="small" border style="width: 100%; margin-top: 8px;">
@@ -85,7 +85,7 @@
       <el-table-column prop="role" label="岗位角色" width="110" align="center">
         <template #default="{ row }">
           <el-tag :type="row.role === 'HEAD_NURSE' ? 'danger' : 'primary'">
-            {{ row.role === 'HEAD_NURSE' ? '护士长' : '责任护士' }}
+            {{ dictLabel('nurse_role', row.role, '责任护士') }}
           </el-tag>
         </template>
       </el-table-column>
@@ -220,8 +220,9 @@
         </el-form-item>
         <el-form-item label="岗位角色" required>
           <el-radio-group v-model="form.role">
-            <el-radio label="HEAD_NURSE">护士长</el-radio>
-            <el-radio label="NURSE">责任护士</el-radio>
+            <el-radio v-for="o in dictOptions('nurse_role')" :key="o.value" :label="o.value">
+              {{ o.label }}
+            </el-radio>
           </el-radio-group>
         </el-form-item>
         <el-form-item label="手机号码">
@@ -240,6 +241,9 @@
 import { ref, reactive, computed, onMounted, watch } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import request from '../../utils/request';
+import { useDict } from '../../utils/dict';
+
+const { options: dictOptions, label: dictLabel } = useDict('nurse_role');
 
 const tableData = ref<any[]>([]);
 const searchKeyword = ref('');

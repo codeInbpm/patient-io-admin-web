@@ -600,6 +600,9 @@ import {
   CircleCheckFilled
 } from '@element-plus/icons-vue';
 import request from '../../utils/request';
+import { useDict } from '../../utils/dict';
+
+const { label: dictLabel } = useDict('nursing_level', 'drainage_tube');
 
 const router = useRouter();
 
@@ -894,31 +897,14 @@ const countAbnormal = computed(() => {
 // 管道解析
 const parseTubes = (tubesStr: string) => {
   if (!tubesStr) return [];
-  const map: Record<string, string> = {
-    CATHER: '导尿管',
-    GASTRIC: '胃管/胃肠减压',
-    ABDOMINAL: '腹腔引流管',
-    DRAINAGE: '引流管',
-    CHEST: '胸腔引流管',
-    PICC: 'PICC置管',
-    CVC: 'CVC中心静脉'
-  };
   return tubesStr.split(',')
     .map(t => t.trim())
     .filter(Boolean)
-    .map(t => map[t.toUpperCase()] || t);
+    .map(t => dictLabel('drainage_tube', t.toUpperCase(), t));
 };
 
 // 护理等级映射
-const getNursingLevelText = (lvl: string) => {
-  const map: Record<string, string> = {
-    SPECIAL: '特级护理',
-    LEVEL_1: '一级护理',
-    LEVEL_2: '二级护理',
-    LEVEL_3: '三级护理'
-  };
-  return map[lvl] || '普通护理';
-};
+const getNursingLevelText = (lvl: string) => dictLabel('nursing_level', lvl, '普通护理');
 
 const getNursingTagType = (lvl: string) => {
   if (lvl === 'SPECIAL') return 'danger';

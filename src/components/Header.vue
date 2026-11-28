@@ -7,7 +7,7 @@
 
     <!-- 超级管理员：租户切换视窗 -->
     <div class="tenant-selector" v-if="userRole === 'SUPER_ADMIN'">
-      <span class="label">🏢 当前医院视窗：</span>
+      <span class="label">当前医院视窗：</span>
       <el-select
         v-model="activeHospital"
         placeholder="全部医院总览"
@@ -25,18 +25,26 @@
       </el-select>
     </div>
 
-    <!-- 护士/护士长或医院管理员：展示当前所属医院及所在病区（图1） -->
+    <!-- 护士长或医院管理员：展示当前所属医院及所在病区 -->
     <div class="tenant-tag" v-else>
-      <span class="label" style="color: #9ca3af; font-size: 14px; margin-right: 8px;">🏢 当前医院视窗：</span>
+      <span class="label">当前医院视窗：</span>
       <el-tag type="primary" size="large" effect="dark" style="font-size: 14px; font-weight: 600;">
         {{ currentHospitalName || '第一人民医院（示范本部）' }}
       </el-tag>
       <el-tag v-if="currentWardName" type="success" size="large" effect="plain" style="margin-left: 8px; font-weight: 500;">
-        🛏️ {{ currentWardName }}
+        {{ currentWardName }}
       </el-tag>
     </div>
 
     <div class="header-right">
+      <!-- 告警铃铛：只显示未关闭数量，点击进入告警中心 -->
+      <div class="bell-wrap" @click="goAlerts">
+        <el-tooltip :content="notice.alertsOpen > 0 ? `${notice.alertsOpen} 条告警待处理` : '暂无待处理告警'" placement="bottom">
+          <el-icon class="bell-icon" :class="{ ringing: notice.alertsHigh > 0 }"><Bell /></el-icon>
+        </el-tooltip>
+        <span v-if="notice.alertsOpen > 0" class="bell-badge">{{ notice.alertsOpen > 99 ? '99+' : notice.alertsOpen }}</span>
+      </div>
+
       <el-tag :type="userRole === 'SUPER_ADMIN' ? 'danger' : 'info'" size="default">
         {{ userRoleText }}
       </el-tag>
@@ -45,7 +53,7 @@
         link
         type="primary"
         @click="handleOpenPwdDialog"
-        v-if="userRole === 'SUPER_ADMIN' || userRole === 'HOSPITAL_ADMIN'"
+        v-if="canChangePassword"
       >
         <el-icon><Key /></el-icon> 修改密码
       </el-button>
@@ -102,17 +110,20 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, onMounted, computed } from 'vue';
+import { ref, reactive, onMounted, onBeforeUnmount, computed } from 'vue';
 import { useRouter } from 'vue-router';
-import { Platform, SwitchButton, Key } from '@element-plus/icons-vue';
+import { Platform, SwitchButton, Key, Bell } from '@element-plus/icons-vue';
 import { ElMessageBox, FormInstance } from 'element-plus';
 import request from '../utils/request';
 import { useTenantStore } from '../store/tenant';
+import { useNoticeStore } from '../store/notice';
 
 const router = useRouter();
 const tenantStore = useTenantStore();
+const notice = useNoticeStore();
 
 const userRole = ref(localStorage.getItem('admin_role') || '');
+const canChangePassword = localStorage.getItem('admin_user_type') === 'ADMIN';
 const realName = ref(localStorage.getItem('admin_real_name') || '管理员');
 const username = ref(localStorage.getItem('admin_username') || '');
 const currentHospitalName = ref(localStorage.getItem('admin_hospital_name') || '');
@@ -192,17 +203,44 @@ const handleSubmitPwd = () => {
 };
 
 const userRoleText = computed(() => {
-  if (userRole.value === 'SUPER_ADMIN') return '平台超级管理员';
-  if (userRole.value === 'HEAD_NURSE') return '护士长';
-  if (userRole.value === 'NURSE') return '责任护士';
-  return '医院管理员';
+  const codes: string[] = (() => {
+    try {
+      return JSON.parse(localStorage.getItem('admin_role_codes') || '[]');
+    } catch {
+      return [];
+    }
+  })();
+  const code = codes[0] || userRole.value;
+  const labels: Record<string, string> = {
+    SUPER_ADMIN: '平台超级管理员',
+    HOSPITAL_ADMIN: '医院管理员',
+    NURSING_DIRECTOR: '护理部 / 质控',
+    DEPT_DIRECTOR: '科主任',
+    HEAD_NURSE: '护士长',
+    CHARGE_NURSE: '办公护士 / 责任组长',
+    AUDITOR: '审计员',
+    NURSE: '责任护士'
+  };
+  return labels[code] || '管理员';
 });
+
+let timer: number | undefined;
 
 onMounted(() => {
   if (userRole.value === 'SUPER_ADMIN') {
     tenantStore.fetchHospitalList();
   }
+  notice.refresh();
+  timer = window.setInterval(() => notice.refresh(), 60000);
 });
+
+onBeforeUnmount(() => {
+  if (timer) window.clearInterval(timer);
+});
+
+const goAlerts = () => {
+  router.push('/alerts');
+};
 
 const handleHospitalChange = (val: number) => {
   tenantStore.setHospitalId(val || 0);
@@ -250,5 +288,48 @@ const handleLogout = () => {
 .user-name {
   font-size: 14px;
   color: #fff;
+}
+.bell-wrap {
+  position: relative;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 0.2s;
+}
+.bell-wrap:hover {
+  background: rgba(255, 255, 255, 0.1);
+}
+.bell-icon {
+  font-size: 19px;
+  color: #dbeafe;
+}
+.bell-icon.ringing {
+  color: #fca5a5;
+  animation: bell-shake 2s ease-in-out infinite;
+}
+.bell-badge {
+  position: absolute;
+  top: 1px;
+  right: 0;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: #ef4444;
+  color: #fff;
+  font-size: 10px;
+  line-height: 16px;
+  text-align: center;
+  font-weight: 600;
+}
+@keyframes bell-shake {
+  0%, 88%, 100% { transform: rotate(0); }
+  92% { transform: rotate(-12deg); }
+  95% { transform: rotate(12deg); }
+  98% { transform: rotate(-6deg); }
 }
 </style>

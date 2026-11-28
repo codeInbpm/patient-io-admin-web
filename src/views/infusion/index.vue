@@ -25,6 +25,22 @@
             <el-radio-button label="COMPLETED">已结束</el-radio-button>
           </el-radio-group>
 
+          <el-checkbox v-model="mineOnly" label="我负责的" size="small" />
+          <el-checkbox v-model="onlyUrgent" label="只看需处理" size="small" />
+
+          <el-button
+            v-if="!reminderEnabled"
+            size="small"
+            type="warning"
+            plain
+            @click="enableReminder"
+          >
+            开启声音提醒
+          </el-button>
+          <el-button v-else size="small" type="success" plain @click="disableReminder">
+            声音提醒已开启
+          </el-button>
+
           <span class="ward-hint">病区与状态作用于上方实时监护</span>
         </div>
 
@@ -39,15 +55,21 @@
     </el-card>
 
     <!-- 正在滴注监护大屏卡片区（仅在有进行中补液时显式突出） -->
-    <div class="active-monitor-section" v-if="activeList.length > 0 && filterStatus !== 'COMPLETED'">
+    <div class="active-monitor-section" v-if="displayActiveList.length > 0 && filterStatus !== 'COMPLETED'">
       <div class="section-title">
         <span class="pulse-dot"></span>
-        <span>病区实时补液监护 ({{ activeList.length }}人正在滴注)</span>
-        <span class="sub-hint">到达预计时间将自动标红警报，请及时床旁拔针</span>
+        <span>病区实时补液监护 ({{ displayActiveList.length }}人正在滴注)</span>
+        <span class="sub-hint">按剩余时间升序，最紧急的排在最前</span>
+      </div>
+
+      <div class="urgent-banner" v-if="urgentCount > 0">
+        <span class="urgent-dot"></span>
+        <b>{{ urgentCount }} 组补液已超时或即将结束</b>
+        <span>{{ urgentText }}</span>
       </div>
 
       <el-row :gutter="16">
-        <el-col :xs="24" :sm="12" :md="8" :lg="6" v-for="item in activeList" :key="item.id">
+        <el-col :xs="24" :sm="12" :md="8" :lg="6" v-for="item in displayActiveList" :key="item.id">
           <div :class="['infusion-card', item.isTimeout ? 'is-timeout' : (item.remainingMinutes <= 15 ? 'is-warning' : '')]">
             <div class="card-header">
               <div class="bed-patient">
@@ -63,7 +85,7 @@
               <div class="detail-row">
                 <span class="label">容量/用法:</span>
                 <span class="val highlight">{{ item.capacity }} ml</span>
-                <span class="usage-badge">{{ item.usageType }}</span>
+                <span class="usage-badge">{{ dictLabel('infusion_usage', item.usageType, item.usageType) }}</span>
               </div>
               <div class="detail-row">
                 <span class="label">预计拔针:</span>
@@ -349,7 +371,7 @@
         </el-table-column>
         <el-table-column prop="usageType" label="用法" width="100">
           <template #default="{ row }">
-            <el-tag size="small">{{ row.usageType }}</el-tag>
+            <el-tag size="small">{{ dictLabel('infusion_usage', row.usageType, row.usageType) }}</el-tag>
           </template>
         </el-table-column>
         <el-table-column label="药品" min-width="220">
@@ -524,8 +546,12 @@
             clearable
             style="width: 100%"
           >
-            <el-option label="ivg (静滴)" value="ivg" />
-            <el-option label="ibn (静推)" value="ibn" />
+            <el-option
+              v-for="o in dictOptions('infusion_usage')"
+              :key="o.value"
+              :label="`${o.label} (${o.value})`"
+              :value="o.value"
+            />
           </el-select>
         </el-form-item>
 
@@ -634,8 +660,22 @@
 <script setup lang="ts">
 import { ref, reactive, computed, watch, onMounted, onBeforeUnmount } from 'vue';
 import { ElMessage } from 'element-plus';
+import { useRoute } from 'vue-router';
 import { Search, Plus, Refresh, RefreshLeft, ArrowDown } from '@element-plus/icons-vue';
 import request from '../../utils/request';
+import { currentUserId } from '../../utils/auth';
+import {
+  ensureNotificationPermission,
+  notify,
+  playAlarm,
+  startTitleBlink,
+  stopTitleBlink,
+  unlockAudio
+} from '../../utils/reminder';
+import { useDict } from '../../utils/dict';
+
+const { options: dictOptions, label: dictLabel } = useDict('infusion_usage');
+const route = useRoute();
 
 const currentWardId = ref<number>(36);
 const wardList = ref<any[]>([]);
@@ -670,11 +710,10 @@ const drugTypeOptions = [
   { label: '仅备注', value: 'no' }
 ];
 
-const usageOptions = [
+const usageOptions = computed(() => [
   { label: '全部', value: '' },
-  { label: '静滴', value: 'ivg' },
-  { label: '静推', value: 'ibn' }
-];
+  ...dictOptions('infusion_usage').map((o: any) => ({ label: o.label, value: o.value }))
+]);
 
 const syncOptions = [
   { label: '全部', value: '' },
@@ -683,6 +722,75 @@ const syncOptions = [
 ];
 
 const activeList = ref<any[]>([]);
+
+/* ---------------- 补液强提醒 ---------------- */
+const mineOnly = ref(false);
+const onlyUrgent = ref(false);
+const reminderEnabled = ref(localStorage.getItem('infusion_reminder') === '1');
+
+const isUrgent = (item: any) => !!item.isTimeout || Number(item.remainingMinutes) <= 15;
+
+const urgentCount = computed(() => activeList.value.filter(isUrgent).length);
+const urgentText = computed(() =>
+  activeList.value
+    .filter(isUrgent)
+    .slice(0, 3)
+    .map((i) => `${i.bedNo}床${i.isTimeout ? '已超时' + Math.abs(i.remainingMinutes) + '分' : '剩' + i.remainingMinutes + '分'}`)
+    .join('、')
+);
+
+const displayActiveList = computed(() => {
+  let list = [...activeList.value];
+  if (mineOnly.value) {
+    const uid = currentUserId();
+    list = list.filter((i) => Number(i.nurseId) === uid);
+  }
+  if (onlyUrgent.value) {
+    list = list.filter(isUrgent);
+  }
+  return list.sort((a, b) => Number(a.remainingMinutes ?? 9999) - Number(b.remainingMinutes ?? 9999));
+});
+
+// 同一组补液 3 分钟内不重复响铃，避免每次刷新都响
+const lastAlarmed = new Map<number, number>();
+watch(
+  activeList,
+  (list) => {
+    if (!reminderEnabled.value) return;
+    const urgent = (list || []).filter(isUrgent);
+    if (urgent.length === 0) {
+      stopTitleBlink();
+      return;
+    }
+    const now = Date.now();
+    const fresh = urgent.filter((i) => now - (lastAlarmed.get(i.id) || 0) > 3 * 60 * 1000);
+    if (fresh.length === 0) return;
+    fresh.forEach((i) => lastAlarmed.set(i.id, now));
+
+    playAlarm(urgent.some((i) => i.isTimeout) ? 3 : 2);
+    const text = urgent.map((i) => `${i.bedNo}床${i.isTimeout ? '补液已超时' : '剩余' + i.remainingMinutes + '分'}`).join('；');
+    startTitleBlink(`【补液提醒】${text.slice(0, 18)}`);
+    notify('补液提醒', text, 'infusion-urgent');
+  },
+  { deep: true }
+);
+
+const enableReminder = async () => {
+  unlockAudio();
+  await ensureNotificationPermission();
+  reminderEnabled.value = true;
+  localStorage.setItem('infusion_reminder', '1');
+  playAlarm(1);
+  ElMessage.success('提醒已开启：超时或剩余 15 分钟内会响铃并闪烁标题');
+};
+
+const disableReminder = () => {
+  reminderEnabled.value = false;
+  localStorage.setItem('infusion_reminder', '0');
+  stopTitleBlink();
+};
+
+let autoRefreshTimer: number | undefined;
 const tableData = ref<any[]>([]);
 const loading = ref<boolean>(false);
 const total = ref<number>(0);
@@ -930,7 +1038,7 @@ const activeFilterTags = computed(() => {
     tags.push({ key: 'drugType', label: `用药：${filterDrug.value === 'yes' ? '有结构化' : '仅备注'}` });
   }
   if (filterUsage.value) {
-    tags.push({ key: 'usage', label: `用法：${filterUsage.value === 'ivg' ? '静滴' : '静推'}` });
+    tags.push({ key: 'usage', label: `用法：${dictLabel('infusion_usage', filterUsage.value, filterUsage.value)}` });
   }
   if (filterSync.value) {
     tags.push({ key: 'sync', label: `入量：${filterSync.value === 'yes' ? '已计入' : '未计入'}` });
@@ -1304,16 +1412,59 @@ const submitEnd = async () => {
 
 onMounted(async () => {
   await fetchWards();
+  // 从告警中心/患者 360 带病区进来时，直接定位到该病区
+  const qWard = Number(route.query.wardId || 0);
+  if (qWard) currentWardId.value = qWard;
   await Promise.all([fetchPatients(), fetchNurseOptions()]);
   await fetchData();
+
+  // 每分钟刷新一次实时监护，超时/临近的补液才能被及时提醒
+  autoRefreshTimer = window.setInterval(() => {
+    if (document.visibilityState === 'visible') {
+      fetchData();
+    }
+  }, 60000);
 });
 
 onBeforeUnmount(() => {
   clearSearchTimer();
+  if (autoRefreshTimer) window.clearInterval(autoRefreshTimer);
+  stopTitleBlink();
 });
 </script>
 
 <style scoped>
+.urgent-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: #fff1f2;
+  border: 1px solid #fecdd3;
+  color: #9f1239;
+  border-radius: 6px;
+  padding: 8px 12px;
+  margin-bottom: 12px;
+  font-size: 13px;
+}
+.urgent-banner b {
+  font-weight: 600;
+}
+.urgent-banner span:last-child {
+  color: #be123c;
+  font-size: 12px;
+}
+.urgent-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #e11d48;
+  animation: urgent-pulse 1.2s infinite;
+}
+@keyframes urgent-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.35; transform: scale(1.5); }
+}
+
 .infusion-container {
   padding: 16px;
   background-color: #f0f2f5;
@@ -1331,6 +1482,11 @@ onBeforeUnmount(() => {
   align-items: center;
   flex-wrap: wrap;
   gap: 12px;
+}
+
+.ward-select {
+  width: 200px;
+  flex: 0 0 200px;
 }
 
 .left-controls {
