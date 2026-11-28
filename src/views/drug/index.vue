@@ -179,11 +179,11 @@
       :close-on-click-modal="false"
     >
       <el-form :model="form" label-width="96px">
-        <el-form-item label="通用名" required>
+        <el-form-item label="药品名称" required>
           <el-input v-model="form.genericName" placeholder="如 注射用头孢曲松钠（保存后自动生成拼音）" />
         </el-form-item>
         <el-form-item label="规格">
-          <el-input v-model="form.spec" placeholder="如 0.9% 250ml:2.25g、1g" />
+          <el-input v-model="form.spec" placeholder="如 0.9% 250ml:2.25g、1g（只写包装规格，不写这袋给多少）" />
         </el-form-item>
         <el-form-item label="别名">
           <el-input v-model="form.aliasNames" placeholder="选填，英文逗号分隔，如 生理盐水,NS,头孢曲松" />

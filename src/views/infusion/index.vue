@@ -19,22 +19,13 @@
             />
           </el-select>
 
-          <el-radio-group v-model="filterStatus" @change="fetchData">
+          <el-radio-group v-model="filterStatus" @change="applyFilters">
             <el-radio-button label="">全部</el-radio-button>
             <el-radio-button label="INFUSING">正在滴注 ({{ activeList.length }})</el-radio-button>
             <el-radio-button label="COMPLETED">已结束</el-radio-button>
           </el-radio-group>
 
-          <el-input
-            v-model="searchQuery"
-            placeholder="搜索床号 / 患者姓名"
-            clearable
-            style="width: 200px"
-            @clear="fetchData"
-            @keyup.enter="fetchData"
-          />
-
-          <el-button type="primary" :icon="Search" @click="fetchData">查询</el-button>
+          <span class="ward-hint">病区与状态作用于上方实时监护</span>
         </div>
 
         <div class="right-actions">
@@ -44,6 +35,7 @@
           <el-button :icon="Refresh" @click="fetchData">刷新</el-button>
         </div>
       </div>
+
     </el-card>
 
     <!-- 正在滴注监护大屏卡片区（仅在有进行中补液时显式突出） -->
@@ -126,11 +118,219 @@
       <template #header>
         <div class="card-header-flex">
           <span>补液记录明细清册</span>
-          <span class="table-total">共 {{ total }} 条记录</span>
+          <div class="header-right">
+            <span class="coverage-label">药品结构化覆盖率 {{ coverage.withDrug }}/{{ coverage.total }}</span>
+            <el-progress
+              :percentage="Number(coverage.coverage) || 0"
+              :stroke-width="10"
+              :status="coverage.coverage >= 80 ? 'success' : ''"
+              style="width: 150px;"
+            />
+            <span class="table-total">共 {{ total }} 条记录</span>
+          </div>
         </div>
       </template>
 
-      <el-table :data="tableData" v-loading="loading" stripe style="width: 100%">
+      <!-- 明细清册筛选面板：分区清晰、统一高度、条件变更自动查询 -->
+      <div class="table-filter-panel">
+        <!-- 第一行：三大可输入可下拉的模糊检索 + 重置 -->
+        <div class="filter-search-row">
+          <div class="filter-field">
+            <span class="field-label">床号/姓名</span>
+            <el-autocomplete
+              v-model="searchQuery"
+              :fetch-suggestions="queryPatientSuggestions"
+              placeholder="输入或选择床号 / 患者姓名"
+              clearable
+              :prefix-icon="Search"
+              class="field-input"
+              @select="applyFiltersImmediate"
+              @clear="applyFiltersImmediate"
+            >
+              <template #suffix v-if="!searchQuery">
+                <el-icon class="dropdown-arrow"><ArrowDown /></el-icon>
+              </template>
+              <template #default="{ item }">
+                <div class="ac-option">
+                  <span class="ac-main">
+                    <span class="ac-bed" v-if="item.bedNo">{{ item.bedNo }}</span>
+                    <span>{{ item.patientName }}</span>
+                  </span>
+                  <span v-if="item.status !== 1" class="ac-sub">已出院</span>
+                </div>
+              </template>
+            </el-autocomplete>
+          </div>
+
+          <div class="filter-field">
+            <span class="field-label">药品名称</span>
+            <el-autocomplete
+              v-model="searchDrugName"
+              :fetch-suggestions="queryDrugSuggestions"
+              :debounce="250"
+              placeholder="输入或选择药品名称"
+              clearable
+              :prefix-icon="Search"
+              class="field-input"
+              @select="applyFiltersImmediate"
+              @clear="applyFiltersImmediate"
+            >
+              <template #suffix v-if="!searchDrugName">
+                <el-icon class="dropdown-arrow"><ArrowDown /></el-icon>
+              </template>
+              <template #default="{ item }">
+                <div class="ac-option">
+                  <span class="ac-main">
+                    <span>{{ item.genericName }}</span>
+                    <el-tag v-if="item.highAlert === 1" type="danger" size="small" effect="plain" style="margin-left: 6px;">高警示</el-tag>
+                  </span>
+                  <span v-if="item.spec" class="ac-sub">{{ item.spec }}</span>
+                </div>
+              </template>
+            </el-autocomplete>
+          </div>
+
+          <div class="filter-field">
+            <span class="field-label">责任护士</span>
+            <el-autocomplete
+              v-model="searchNurseName"
+              :fetch-suggestions="queryNurseSuggestions"
+              placeholder="输入或选择责任护士"
+              clearable
+              :prefix-icon="Search"
+              class="field-input"
+              @select="applyFiltersImmediate"
+              @clear="applyFiltersImmediate"
+            >
+              <template #suffix v-if="!searchNurseName">
+                <el-icon class="dropdown-arrow"><ArrowDown /></el-icon>
+              </template>
+              <template #default="{ item }">
+                <div class="ac-option">
+                  <span class="ac-main">{{ item.realName }}</span>
+                  <span v-if="item.jobNumber" class="ac-sub">{{ item.jobNumber }}</span>
+                </div>
+              </template>
+            </el-autocomplete>
+          </div>
+
+          <div class="filter-actions">
+            <el-button
+              :icon="RefreshLeft"
+              :disabled="activeFilterTags.length === 0"
+              plain
+              @click="resetFilters"
+            >
+              重置筛选<template v-if="activeFilterTags.length"> ({{ activeFilterTags.length }})</template>
+            </el-button>
+          </div>
+        </div>
+
+        <!-- 第二行：维度快捷胶囊筛选，一目了然、点击即查 -->
+        <div class="filter-segment-row">
+          <div class="segment-group">
+            <span class="segment-label">时间</span>
+            <div class="segment-track">
+              <button
+                v-for="opt in timeOptions"
+                :key="opt.value"
+                type="button"
+                :class="['segment-item', { 'is-active': quickRange === opt.value }]"
+                @click="selectQuickRange(opt.value)"
+              >
+                {{ opt.label }}
+              </button>
+            </div>
+            <el-date-picker
+              v-if="quickRange === 'custom'"
+              v-model="dateRange"
+              type="daterange"
+              value-format="YYYY-MM-DD"
+              range-separator="~"
+              start-placeholder="开始日期"
+              end-placeholder="结束日期"
+              class="custom-date-picker"
+              @change="onDateRangeChange"
+            />
+          </div>
+
+          <span class="segment-divider"></span>
+
+          <div class="segment-group">
+            <span class="segment-label">用药</span>
+            <div class="segment-track">
+              <button
+                v-for="opt in drugTypeOptions"
+                :key="opt.value"
+                type="button"
+                :class="['segment-item', { 'is-active': filterDrug === opt.value }]"
+                @click="selectFilterDrug(opt.value)"
+              >
+                {{ opt.label }}
+              </button>
+            </div>
+          </div>
+
+          <span class="segment-divider"></span>
+
+          <div class="segment-group">
+            <span class="segment-label">用法</span>
+            <div class="segment-track">
+              <button
+                v-for="opt in usageOptions"
+                :key="opt.value"
+                type="button"
+                :class="['segment-item', { 'is-active': filterUsage === opt.value }]"
+                @click="selectFilterUsage(opt.value)"
+              >
+                {{ opt.label }}
+              </button>
+            </div>
+          </div>
+
+          <span class="segment-divider"></span>
+
+          <div class="segment-group">
+            <span class="segment-label">入量</span>
+            <div class="segment-track">
+              <button
+                v-for="opt in syncOptions"
+                :key="opt.value"
+                type="button"
+                :class="['segment-item', { 'is-active': filterSync === opt.value }]"
+                @click="selectFilterSync(opt.value)"
+              >
+                {{ opt.label }}
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- 已生效筛选条件标签：可单独关闭某一项 -->
+        <div class="active-tags-bar" v-if="activeFilterTags.length > 0">
+          <span class="active-tags-title">当前筛选：</span>
+          <el-tag
+            v-for="tag in activeFilterTags"
+            :key="tag.key"
+            size="small"
+            type="primary"
+            effect="light"
+            closable
+            @close="clearSingleFilter(tag.key)"
+          >
+            {{ tag.label }}
+          </el-tag>
+          <el-button link type="primary" size="small" @click="resetFilters">清空全部</el-button>
+        </div>
+      </div>
+
+      <el-table
+        :data="tableData"
+        v-loading="loading"
+        stripe
+        style="width: 100%"
+        empty-text="没有符合条件的补液记录，试试重置筛选"
+      >
         <el-table-column prop="bedNo" label="床号" width="90" align="center">
           <template #default="{ row }">
             <el-tag effect="plain" type="info" style="font-weight: bold;">{{ row.bedNo }}</el-tag>
@@ -150,6 +350,24 @@
         <el-table-column prop="usageType" label="用法" width="100">
           <template #default="{ row }">
             <el-tag size="small">{{ row.usageType }}</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="药品" min-width="220">
+          <template #default="{ row }">
+            <div v-if="row.drugs && row.drugs.length" class="drug-cells">
+              <el-tag
+                v-for="(d, i) in row.drugs"
+                :key="i"
+                :type="d.highAlert === 1 ? 'danger' : 'info'"
+                size="small"
+                effect="plain"
+                class="drug-cell-tag"
+              >
+                {{ d.name }}<template v-if="d.dose"> {{ d.dose }}{{ d.unit }}</template>
+              </el-tag>
+            </div>
+            <span v-else-if="row.remark" class="drug-fallback">{{ row.remark }}</span>
+            <span v-else class="drug-empty">未记录</span>
           </template>
         </el-table-column>
         <el-table-column prop="startTime" label="开始时间" width="160" />
@@ -211,8 +429,8 @@
           :page-sizes="[10, 20, 50]"
           layout="total, sizes, prev, pager, next, jumper"
           :total="total"
-          @size-change="fetchData"
-          @current-change="fetchData"
+          @size-change="fetchTableData"
+          @current-change="fetchTableData"
         />
       </div>
     </el-card>
@@ -231,22 +449,69 @@
           </el-select>
         </el-form-item>
 
-        <el-form-item label="补液容量(ml)" prop="capacity">
-          <div class="capacity-presets">
-            <el-radio-group v-model="addForm.capacity" @change="onCapacityChange">
-              <el-radio-button :label="100">100ml</el-radio-button>
-              <el-radio-button :label="250">250ml</el-radio-button>
-              <el-radio-button :label="500">500ml</el-radio-button>
-              <el-radio-button :label="1000">1000ml</el-radio-button>
-            </el-radio-group>
+        <el-form-item label="补液药物" required>
+          <div class="drug-block">
+            <div class="drug-search-row">
+              <el-select
+                v-model="drugPickId"
+                filterable
+                remote
+                clearable
+                reserve-keyword
+                :remote-method="searchDrugs"
+                :loading="drugSearching"
+                placeholder="输入药名或拼音首字母，如 tbgqs"
+                style="flex: 1;"
+                @change="onDrugPicked"
+              >
+                <el-option
+                  v-for="d in drugOptions"
+                  :key="d.id"
+                  :label="`${d.genericName}${d.spec ? ' ' + d.spec : ''}`"
+                  :value="d.id"
+                >
+                  <span>{{ d.genericName }}</span>
+                  <span class="opt-spec">{{ d.spec }}</span>
+                  <el-tag v-if="d.highAlert === 1" type="danger" size="small" effect="plain" style="margin-left: 6px;">高警示</el-tag>
+                </el-option>
+              </el-select>
+              <el-button :disabled="!addForm.patientId" :loading="copyingDrugs" @click="copyLastDrugs">
+                带入上次用药
+              </el-button>
+            </div>
+
+            <div class="picked-drugs" v-if="addForm.drugs.length">
+              <div class="picked-row" v-for="(d, i) in addForm.drugs" :key="i">
+                <span :class="['pd-name', d.highAlert === 1 ? 'is-alert' : '']">{{ d.name }}</span>
+                <span class="pd-spec" v-if="d.spec">规格 {{ d.spec }}</span>
+                <el-input v-model="d.dose" size="small" placeholder="用量" style="width: 100px;" />
+                <span class="pd-unit">{{ d.unit }}</span>
+                <el-button link type="danger" size="small" @click="removeDrug(i)">删除</el-button>
+              </div>
+            </div>
+            <div class="drug-tip" v-else>从药品字典选药，不要再写进备注；高警示药品必须填用量</div>
+          </div>
+        </el-form-item>
+
+        <!-- 一条记录 = 一袋：容量和 ml 用量是同一个数，可手填也可点选 -->
+        <el-form-item label="本袋容量(ml)" prop="capacity">
+          <div class="cap-chips">
             <el-input-number
               v-model="addForm.capacity"
               :min="10"
               :max="3000"
               :step="50"
-              style="margin-left: 12px; width: 140px;"
-              placeholder="自定义容量"
+              size="small"
+              style="width: 130px;"
+              @change="onCapacityTyped"
             />
+            <span
+              v-for="c in [100, 250, 500, 1000]"
+              :key="c"
+              :class="['cap-chip', Number(addForm.capacity) === c ? 'is-active' : '']"
+              @click="setCapacity(c)"
+            >{{ c }}ml</span>
+            <span class="cap-hint">{{ bagCapacity ? '与药品用量同步，计入今日入量' : '没选溶媒，这袋给多少填这里' }}</span>
           </div>
         </el-form-item>
 
@@ -299,7 +564,7 @@
         </el-form-item>
 
         <el-form-item label="补液备注">
-          <el-input v-model="addForm.remark" type="textarea" :rows="2" placeholder="填写药物名称或滴速要求（如：40滴/分）" />
+          <el-input v-model="addForm.remark" type="textarea" :rows="2" placeholder="只写滴速等补充说明（如：40滴/分），药品请用上面的字典选择" />
         </el-form-item>
 
         <el-form-item label="药袋凭据图片">
@@ -367,16 +632,55 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, onMounted } from 'vue';
+import { ref, reactive, computed, watch, onMounted, onBeforeUnmount } from 'vue';
 import { ElMessage } from 'element-plus';
-import { Search, Plus, Refresh } from '@element-plus/icons-vue';
+import { Search, Plus, Refresh, RefreshLeft, ArrowDown } from '@element-plus/icons-vue';
 import request from '../../utils/request';
 
 const currentWardId = ref<number>(36);
 const wardList = ref<any[]>([]);
 const patientList = ref<any[]>([]);
+const allPatientList = ref<any[]>([]);
+const nurseOptionList = ref<any[]>([]);
+const commonDrugList = ref<any[]>([]);
 const filterStatus = ref<string>('');
 const searchQuery = ref<string>('');
+const searchDrugName = ref<string>('');
+const searchNurseName = ref<string>('');
+
+// 明细清册的筛选条件
+const quickRange = ref<string>('all');
+const dateRange = ref<any[]>([]);
+const filterDrug = ref<string>('all');
+const filterUsage = ref<string>('');
+const filterSync = ref<string>('');
+
+const timeOptions = [
+  { label: '全部', value: 'all' },
+  { label: '今天', value: 'today' },
+  { label: '昨天', value: 'yesterday' },
+  { label: '近7天', value: 'week' },
+  { label: '本月', value: 'month' },
+  { label: '自定义', value: 'custom' }
+];
+
+const drugTypeOptions = [
+  { label: '全部', value: 'all' },
+  { label: '有结构化', value: 'yes' },
+  { label: '仅备注', value: 'no' }
+];
+
+const usageOptions = [
+  { label: '全部', value: '' },
+  { label: '静滴', value: 'ivg' },
+  { label: '静推', value: 'ibn' }
+];
+
+const syncOptions = [
+  { label: '全部', value: '' },
+  { label: '已计入', value: 'yes' },
+  { label: '未计入', value: 'no' }
+];
 
 const activeList = ref<any[]>([]);
 const tableData = ref<any[]>([]);
@@ -397,12 +701,80 @@ const addForm = reactive({
   estimatedEndTime: '',
   syncToIntake: true,
   remark: '',
+  drugs: [] as any[],
   imageUrls: [] as string[]
 });
 
+// 药品字典搜索：后台和小程序写同一个 drug_json 字段
+const drugOptions = ref<any[]>([]);
+const drugPickId = ref<any>(undefined);
+const drugSearching = ref<boolean>(false);
+const copyingDrugs = ref<boolean>(false);
+
+// 药品结构化覆盖率，唯一观测指标
+const coverage = reactive({ total: 0, withDrug: 0, coverage: 0 });
+
+// 本袋容量 = 药品用量里的 ml 数（多药取最大）。一条记录一袋，添加药不影响容量。
+const isMlUnit = (d: any) => {
+  const unit = String(d.unit || '').toLowerCase();
+  if (unit === 'ml' || unit === '毫升') return true;
+  return !unit && /ml|毫升/i.test(String(d.spec || ''));
+};
+
+// 溶媒：包装规格 > 20ml（10ml 氯化钾这类算添加药，不决定容量）
+const ADDITIVE_SPEC_ML = 20;
+
+const specMl = (spec?: string): number => {
+  const m = String(spec || '').match(/(\d+(?:\.\d+)?)\s*(毫升|ml|mL|ML|L)/);
+  if (!m) return 0;
+  const v = parseFloat(m[1]);
+  if (!v) return 0;
+  return m[2].toLowerCase() === 'l' ? v * 1000 : v;
+};
+
+const isSolvent = (d: any) => specMl(d.spec) > ADDITIVE_SPEC_ML;
+
+// 这一味药实际给了多少 ml：单位 ml 直接取用量，袋/瓶/支则 用量 × 包装容量
+const drugVolume = (d: any): number => {
+  const dose = Number(String(d.dose || '').replace(/[^\d.]/g, ''));
+  if (!dose) return 0;
+  if (isMlUnit(d)) return dose;
+  const pack = specMl(d.spec);
+  return pack ? dose * pack : 0;
+};
+
+const bagCapacity = computed(() => {
+  let max = 0;
+  addForm.drugs.forEach((d: any) => {
+    if (!isSolvent(d)) return;
+    const v = drugVolume(d);
+    if (v > max) max = v;
+  });
+  return max;
+});
+
+watch(bagCapacity, (v) => {
+  if (v > 0) addForm.capacity = v;
+});
+
+// 手填或点选都走这里：容量写回 capacity，同时回写到 ml 那味药的用量
+const setCapacity = (v: number) => {
+  const n = Number(v) || 0;
+  addForm.capacity = n;
+  const solvents = addForm.drugs.filter((d: any) => isSolvent(d));
+  const target = solvents.sort((a: any, b: any) => drugVolume(b) - drugVolume(a))[0];
+  // 只有用量本身就是 ml 的药才回写，按袋/支计量的不换算
+  if (target && isMlUnit(target)) target.dose = String(n);
+  autoCalcEndTime();
+};
+
+const onCapacityTyped = () => {
+  setCapacity(addForm.capacity);
+};
+
 const addRules = {
   patientId: [{ required: true, message: '请选择在床患者', trigger: 'change' }],
-  capacity: [{ required: true, message: '请填写补液容量', trigger: 'blur' }],
+  capacity: [{ required: true, message: '请填写补液容量', trigger: 'change' }],
   usageType: [{ required: true, message: '请选择给药用法', trigger: 'change' }],
   startTime: [{ required: true, message: '请选择开始时间', trigger: 'change' }],
   estimatedEndTime: [{ required: true, message: '请设置预计拔针时间', trigger: 'change' }]
@@ -427,7 +799,176 @@ const formatTime = (timeStr: string) => {
 
 const handleWardChange = () => {
   fetchPatients();
+  fetchNurseOptions();
   fetchData();
+};
+
+const formatDate = (d: Date) => {
+  const pad = (n: number) => (n < 10 ? '0' + n : n);
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+};
+
+// 换筛选条件一律回到第一页，否则会停在空页上
+let searchTimer: ReturnType<typeof setTimeout> | null = null;
+let tableFetchSeq = 0;
+let suppressInputWatch = false;
+
+const clearSearchTimer = () => {
+  if (searchTimer) {
+    clearTimeout(searchTimer);
+    searchTimer = null;
+  }
+};
+
+const applyFilters = () => {
+  currentPage.value = 1;
+  fetchTableData();
+};
+
+const applyFiltersImmediate = () => {
+  clearSearchTimer();
+  applyFilters();
+};
+
+const scheduleFilterSearch = () => {
+  clearSearchTimer();
+  searchTimer = setTimeout(() => {
+    searchTimer = null;
+    applyFilters();
+  }, 300);
+};
+
+// 床号/姓名、药品名称、责任护士输入变更自动防抖查询
+watch([searchQuery, searchDrugName, searchNurseName], () => {
+  if (suppressInputWatch) return;
+  scheduleFilterSearch();
+});
+
+const selectQuickRange = (val: string) => {
+  if (quickRange.value === val && val !== 'custom') return;
+  quickRange.value = val;
+  applyQuickRange();
+};
+
+const selectFilterDrug = (val: string) => {
+  if (filterDrug.value === val) return;
+  filterDrug.value = val;
+  applyFiltersImmediate();
+};
+
+const selectFilterUsage = (val: string) => {
+  if (filterUsage.value === val) return;
+  filterUsage.value = val;
+  applyFiltersImmediate();
+};
+
+const selectFilterSync = (val: string) => {
+  if (filterSync.value === val) return;
+  filterSync.value = val;
+  applyFiltersImmediate();
+};
+
+const applyQuickRange = () => {
+  const now = new Date();
+  if (quickRange.value === 'custom') {
+    // 切到自定义先不查，等用户选完日期再触发，避免闪一次全量数据
+    if (!dateRange.value || !dateRange.value[0]) return;
+    applyFiltersImmediate();
+    return;
+  }
+  if (quickRange.value === 'all') {
+    dateRange.value = [];
+  } else if (quickRange.value === 'today') {
+    const t = formatDate(now);
+    dateRange.value = [t, t];
+  } else if (quickRange.value === 'yesterday') {
+    const y = formatDate(new Date(now.getTime() - 24 * 3600 * 1000));
+    dateRange.value = [y, y];
+  } else if (quickRange.value === 'week') {
+    dateRange.value = [formatDate(new Date(now.getTime() - 6 * 24 * 3600 * 1000)), formatDate(now)];
+  } else if (quickRange.value === 'month') {
+    dateRange.value = [formatDate(new Date(now.getFullYear(), now.getMonth(), 1)), formatDate(now)];
+  }
+  applyFiltersImmediate();
+};
+
+const onDateRangeChange = (val: any) => {
+  if (!val || !val[0]) {
+    quickRange.value = 'all';
+    dateRange.value = [];
+  } else {
+    quickRange.value = 'custom';
+  }
+  applyFiltersImmediate();
+};
+
+// 当前生效的筛选条件标签（每项可单独移除）
+const activeFilterTags = computed(() => {
+  const tags: Array<{ key: string; label: string }> = [];
+  if (searchQuery.value.trim()) {
+    tags.push({ key: 'keyword', label: `床号/姓名：${searchQuery.value.trim()}` });
+  }
+  if (searchDrugName.value.trim()) {
+    tags.push({ key: 'drugName', label: `药品名称：${searchDrugName.value.trim()}` });
+  }
+  if (searchNurseName.value.trim()) {
+    tags.push({ key: 'nurseName', label: `责任护士：${searchNurseName.value.trim()}` });
+  }
+  const timeMap: Record<string, string> = {
+    today: '今天', yesterday: '昨天', week: '近7天', month: '本月', custom: '自定义'
+  };
+  if (quickRange.value !== 'all' && timeMap[quickRange.value]) {
+    let t = timeMap[quickRange.value];
+    if (quickRange.value === 'custom' && dateRange.value && dateRange.value[0]) {
+      t = `${dateRange.value[0]} ~ ${dateRange.value[1]}`;
+    }
+    if (quickRange.value !== 'custom' || (dateRange.value && dateRange.value[0])) {
+      tags.push({ key: 'time', label: `时间：${t}` });
+    }
+  }
+  if (filterDrug.value !== 'all') {
+    tags.push({ key: 'drugType', label: `用药：${filterDrug.value === 'yes' ? '有结构化' : '仅备注'}` });
+  }
+  if (filterUsage.value) {
+    tags.push({ key: 'usage', label: `用法：${filterUsage.value === 'ivg' ? '静滴' : '静推'}` });
+  }
+  if (filterSync.value) {
+    tags.push({ key: 'sync', label: `入量：${filterSync.value === 'yes' ? '已计入' : '未计入'}` });
+  }
+  return tags;
+});
+
+const clearSingleFilter = (key: string) => {
+  suppressInputWatch = true;
+  if (key === 'keyword') searchQuery.value = '';
+  else if (key === 'drugName') searchDrugName.value = '';
+  else if (key === 'nurseName') searchNurseName.value = '';
+  else if (key === 'time') {
+    quickRange.value = 'all';
+    dateRange.value = [];
+  } else if (key === 'drugType') filterDrug.value = 'all';
+  else if (key === 'usage') filterUsage.value = '';
+  else if (key === 'sync') filterSync.value = '';
+  Promise.resolve().then(() => {
+    suppressInputWatch = false;
+  });
+  applyFiltersImmediate();
+};
+
+const resetFilters = () => {
+  suppressInputWatch = true;
+  searchQuery.value = '';
+  searchDrugName.value = '';
+  searchNurseName.value = '';
+  quickRange.value = 'all';
+  dateRange.value = [];
+  filterDrug.value = 'all';
+  filterUsage.value = '';
+  filterSync.value = '';
+  Promise.resolve().then(() => {
+    suppressInputWatch = false;
+  });
+  applyFiltersImmediate();
 };
 
 const fetchWards = async () => {
@@ -444,30 +985,126 @@ const fetchPatients = async () => {
   if (!currentWardId.value) return;
   try {
     const res: any = await request.get(`/patients/list?wardId=${currentWardId.value}`);
-    patientList.value = (res || []).filter((p: any) => p.status === 1);
+    const list = res || [];
+    // 在床患者排在前面，同时保留历史患者供明细清册筛选下拉
+    allPatientList.value = [...list].sort((a: any, b: any) => (b.status === 1 ? 1 : 0) - (a.status === 1 ? 1 : 0));
+    patientList.value = list.filter((p: any) => p.status === 1);
   } catch (e) {}
 };
 
-const fetchData = async () => {
+const fetchNurseOptions = async () => {
+  try {
+    const url = currentWardId.value ? `/nurses/options?wardId=${currentWardId.value}` : '/nurses/options';
+    const res: any = await request.get(url);
+    nurseOptionList.value = res || [];
+  } catch (e) {
+    nurseOptionList.value = [];
+  }
+};
+
+// 床号/姓名下拉联想：支持直接点选或任意输入模糊查
+const queryPatientSuggestions = (queryString: string, cb: (results: any[]) => void) => {
+  const kw = (queryString || '').trim().toLowerCase();
+  const list = allPatientList.value
+    .filter((p: any) => {
+      if (!kw) return true;
+      return (
+        String(p.bedNo || '').toLowerCase().includes(kw) ||
+        String(p.patientName || '').toLowerCase().includes(kw)
+      );
+    })
+    .slice(0, 20)
+    .map((p: any) => ({
+      ...p,
+      value: p.patientName || p.bedNo || ''
+    }));
+  cb(list);
+};
+
+// 药品名称下拉联想：空输入展示常用药，有输入实时按药名/拼音检索字典
+const queryDrugSuggestions = async (queryString: string, cb: (results: any[]) => void) => {
+  const kw = (queryString || '').trim();
+  try {
+    if (!kw && commonDrugList.value.length > 0) {
+      cb(commonDrugList.value);
+      return;
+    }
+    const res: any = await request.get('/dict/drugs/search', {
+      params: { kw, limit: 20 }
+    });
+    const list = (res || []).map((d: any) => ({
+      ...d,
+      value: d.genericName
+    }));
+    if (!kw) commonDrugList.value = list;
+    cb(list);
+  } catch (e) {
+    cb([]);
+  }
+};
+
+// 责任护士下拉联想：支持按姓名/工号过滤或直接点选
+const queryNurseSuggestions = (queryString: string, cb: (results: any[]) => void) => {
+  const kw = (queryString || '').trim().toLowerCase();
+  const list = nurseOptionList.value
+    .filter((n: any) => {
+      if (!kw) return true;
+      return (
+        String(n.realName || '').toLowerCase().includes(kw) ||
+        String(n.jobNumber || '').toLowerCase().includes(kw)
+      );
+    })
+    .slice(0, 20)
+    .map((n: any) => ({
+      ...n,
+      value: n.realName
+    }));
+  cb(list);
+};
+
+const fetchTableData = async () => {
+  const seq = ++tableFetchSeq;
   loading.value = true;
   try {
-    // 1. 获取正在滴注的列表
-    const activeRes: any = await request.get(`/infusion/active?wardId=${currentWardId.value}`);
-    activeList.value = activeRes || [];
-
-    // 2. 分页获取明细
     let url = `/infusion/page?wardId=${currentWardId.value}&current=${currentPage.value}&size=${pageSize.value}`;
     if (filterStatus.value) url += `&status=${filterStatus.value}`;
-    if (searchQuery.value) {
-      url += `&bedNo=${encodeURIComponent(searchQuery.value)}&patientName=${encodeURIComponent(searchQuery.value)}`;
+    if (searchQuery.value.trim()) {
+      // keyword 在后端是 (床号 LIKE ? OR 姓名 LIKE ?)，不能拆成两个 AND 参数
+      url += `&keyword=${encodeURIComponent(searchQuery.value.trim())}`;
     }
+    if (searchDrugName.value.trim()) {
+      url += `&drugName=${encodeURIComponent(searchDrugName.value.trim())}`;
+    }
+    if (searchNurseName.value.trim()) {
+      url += `&nurseName=${encodeURIComponent(searchNurseName.value.trim())}`;
+    }
+    // 时间条件跟着选项走：选「全部」时不带日期，避免残留的 dateRange 偷偷生效
+    if (quickRange.value !== 'all' && dateRange.value && dateRange.value[0]) {
+      url += `&startDate=${dateRange.value[0]}&endDate=${dateRange.value[1]}`;
+    }
+    if (filterUsage.value) url += `&usageType=${encodeURIComponent(filterUsage.value)}`;
+    if (filterDrug.value !== 'all') url += `&hasDrug=${filterDrug.value === 'yes'}`;
+    if (filterSync.value) url += `&syncedIntake=${filterSync.value === 'yes'}`;
     const pageRes: any = await request.get(url);
+    if (seq !== tableFetchSeq) return;
     tableData.value = pageRes?.records || [];
     total.value = pageRes?.total || 0;
   } catch (e) {
   } finally {
-    loading.value = false;
+    if (seq === tableFetchSeq) {
+      loading.value = false;
+    }
   }
+};
+
+const fetchData = async () => {
+  try {
+    // 1. 获取正在滴注的列表
+    const activeRes: any = await request.get(`/infusion/active?wardId=${currentWardId.value}`);
+    activeList.value = activeRes || [];
+  } catch (e) {}
+  await fetchTableData();
+  fetchCoverage();
 };
 
 const openAddDialog = () => {
@@ -482,17 +1119,16 @@ const openAddDialog = () => {
   addForm.startTime = format(now);
   addForm.syncToIntake = true;
   addForm.remark = '';
+  addForm.drugs = [];
   addForm.imageUrls = [];
+  drugPickId.value = undefined;
+  drugOptions.value = [];
 
   // 默认 250ml 预估 90 分钟
   const est = new Date(now.getTime() + 90 * 60 * 1000);
   addForm.estimatedEndTime = format(est);
 
   addDialogVisible.value = true;
-};
-
-const onCapacityChange = (val: any) => {
-  autoCalcEndTime();
 };
 
 const autoCalcEndTime = () => {
@@ -530,13 +1166,107 @@ const handleUploadRemove = (file: any) => {
   }
 };
 
+const searchDrugs = async (kw: string) => {
+  if (!kw) {
+    drugOptions.value = [];
+    return;
+  }
+  drugSearching.value = true;
+  try {
+    const res: any = await request.get('/dict/drugs/search', {
+      params: { kw, limit: 10, route: addForm.usageType }
+    });
+    drugOptions.value = res || [];
+  } catch (e) {
+    drugOptions.value = [];
+  } finally {
+    drugSearching.value = false;
+  }
+};
+
+const onDrugPicked = (id: any) => {
+  if (!id) return;
+  const item = drugOptions.value.find((d: any) => d.id === id);
+  drugPickId.value = undefined;
+  if (!item) return;
+  if (addForm.drugs.some((d: any) => d.id === item.id)) {
+    ElMessage.warning('该药品已添加');
+    return;
+  }
+  if (addForm.drugs.length >= 5) {
+    ElMessage.warning('最多添加 5 种药品');
+    return;
+  }
+  addForm.drugs.push({
+    id: item.id,
+    name: item.genericName,
+    spec: item.spec || '',
+    dose: item.defaultDose ? String(item.defaultDose) : '',
+    unit: item.unit || '',
+    route: item.route || addForm.usageType || '',
+    highAlert: item.highAlert || 0,
+    manual: false
+  });
+  if (item.highAlert === 1) {
+    ElMessage.warning(`「${item.genericName}」为高警示药品，请核对用量`);
+  }
+};
+
+const removeDrug = (i: number) => {
+  addForm.drugs.splice(i, 1);
+};
+
+// 带入该患者上一条有结构化用药的记录：一周 200 条，靠这个把每次多花的 20 秒省回来
+const copyLastDrugs = async () => {
+  if (!addForm.patientId) return;
+  copyingDrugs.value = true;
+  try {
+    const list: any = await request.get('/infusion/patient/history', {
+      params: { patientId: addForm.patientId }
+    });
+    const last = (list || []).find((r: any) => Array.isArray(r.drugs) && r.drugs.length);
+    if (!last) {
+      ElMessage.info('该患者还没有用过字典药品的记录');
+      return;
+    }
+    addForm.drugs = last.drugs.map((d: any) => ({ ...d }));
+    ElMessage.success(`已带入 ${(last.startTime || '').substring(0, 16)} 的用药`);
+  } catch (e) {
+  } finally {
+    copyingDrugs.value = false;
+  }
+};
+
+const fetchCoverage = async () => {
+  try {
+    const res: any = await request.get('/infusion/drug-coverage');
+    if (res) {
+      coverage.total = res.total || 0;
+      coverage.withDrug = res.withDrug || 0;
+      coverage.coverage = Number(res.coverage) || 0;
+    }
+  } catch (e) {}
+};
+
 const submitAdd = async () => {
   if (!addFormRef.value) return;
+  if (!addForm.drugs.length) {
+    ElMessage.error('请从药品字典选择补液药物');
+    return;
+  }
+  const missingDose = addForm.drugs.find((d: any) => d.highAlert === 1 && !String(d.dose || '').trim());
+  if (missingDose) {
+    ElMessage.error(`高警示药品「${missingDose.name}」必须填写用量`);
+    return;
+  }
   await addFormRef.value.validate(async (valid: boolean) => {
     if (!valid) return;
     submitting.value = true;
     try {
-      await request.post('/infusion/create', addForm);
+      await request.post('/infusion/create', {
+        ...addForm,
+        capacity: bagCapacity.value || addForm.capacity
+      });
       ElMessage.success('登记补液成功，已加入实时监护');
       addDialogVisible.value = false;
       fetchData();
@@ -574,8 +1304,12 @@ const submitEnd = async () => {
 
 onMounted(async () => {
   await fetchWards();
-  await fetchPatients();
+  await Promise.all([fetchPatients(), fetchNurseOptions()]);
   await fetchData();
+});
+
+onBeforeUnmount(() => {
+  clearSearchTimer();
 });
 </script>
 
@@ -764,9 +1498,315 @@ onMounted(async () => {
   font-weight: normal;
 }
 
+.ward-hint {
+  font-size: 12px;
+  color: #a8abb2;
+}
+
+/* 明细清册筛选面板：两层结构化布局，统一高度、分段胶囊直选 */
+.table-filter-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 14px;
+  padding: 14px 16px;
+  background: #f8fafc;
+  border: 1px solid #e6ebf2;
+  border-radius: 10px;
+}
+
+.filter-search-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px 18px;
+}
+
+.filter-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 1 285px;
+  min-width: 230px;
+}
+
+.field-label {
+  font-size: 13px;
+  font-weight: 500;
+  color: #4e5969;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.field-input {
+  flex: 1;
+}
+
+.field-input :deep(.el-input) {
+  width: 100%;
+}
+
+.dropdown-arrow {
+  color: #a8abb2;
+  font-size: 12px;
+}
+
+.ac-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+}
+
+.ac-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: #303133;
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ac-bed {
+  display: inline-block;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: #ecf5ff;
+  color: #1677ff;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 18px;
+}
+
+.ac-sub {
+  font-size: 12px;
+  color: #909399;
+  flex-shrink: 0;
+}
+
+.filter-actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+}
+
+.filter-segment-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  padding-top: 10px;
+  border-top: 1px dashed #e5e9f0;
+}
+
+.segment-group {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.segment-label {
+  font-size: 13px;
+  font-weight: 500;
+  color: #4e5969;
+  white-space: nowrap;
+}
+
+.segment-track {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  background: #edf1f7;
+  border-radius: 7px;
+  gap: 2px;
+}
+
+.segment-item {
+  border: none;
+  background: transparent;
+  padding: 4px 10px;
+  border-radius: 5px;
+  font-size: 12px;
+  line-height: 20px;
+  color: #606266;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.segment-item:hover {
+  color: #1677ff;
+}
+
+.segment-item.is-active {
+  background: #ffffff;
+  color: #1677ff;
+  font-weight: 600;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
+}
+
+.segment-divider {
+  width: 1px;
+  height: 16px;
+  background: #dce3ec;
+}
+
+.custom-date-picker {
+  width: 240px !important;
+}
+
+.active-tags-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed #e5e9f0;
+}
+
+.active-tags-title {
+  font-size: 12px;
+  color: #86909c;
+}
+
 .pagination-wrap {
   margin-top: 16px;
   display: flex;
   justify-content: flex-end;
+}
+
+.drug-block {
+  width: 100%;
+}
+
+.drug-search-row {
+  display: flex;
+  gap: 8px;
+  width: 100%;
+}
+
+.picked-drugs {
+  margin-top: 8px;
+  border: 1px dashed #dcdfe6;
+  border-radius: 6px;
+  padding: 8px 10px;
+  background: #fafafa;
+}
+
+.picked-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+}
+
+.pd-name {
+  font-size: 13px;
+  color: #303133;
+  font-weight: 500;
+}
+
+.pd-name.is-alert {
+  color: #cf1322;
+}
+
+.pd-spec {
+  font-size: 12px;
+  color: #909399;
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pd-unit {
+  font-size: 12px;
+  color: #909399;
+  width: 32px;
+}
+
+.drug-tip {
+  font-size: 12px;
+  color: #909399;
+  margin-top: 6px;
+}
+
+.cap-chips {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.cap-chip {
+  display: inline-block;
+  padding: 4px 12px;
+  border: 1px solid #dcdfe6;
+  border-radius: 14px;
+  font-size: 13px;
+  color: #606266;
+  cursor: pointer;
+  user-select: none;
+  line-height: 20px;
+}
+
+.cap-chip:hover {
+  border-color: #409eff;
+  color: #409eff;
+}
+
+.cap-hint {
+  font-size: 12px;
+  color: #909399;
+  margin-left: 4px;
+}
+
+.cap-chip.is-active {
+  border-color: #409eff;
+  background: #ecf5ff;
+  color: #409eff;
+  font-weight: 500;
+}
+
+.opt-spec {
+  font-size: 12px;
+  color: #909399;
+  margin-left: 8px;
+}
+
+.drug-cells {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.drug-cell-tag {
+  margin: 0;
+}
+
+.drug-fallback {
+  font-size: 12px;
+  color: #909399;
+}
+
+.drug-empty {
+  font-size: 12px;
+  color: #c0c4cc;
+}
+
+.header-right {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-weight: normal;
+}
+
+.coverage-label {
+  font-size: 12px;
+  color: #909399;
 }
 </style>
