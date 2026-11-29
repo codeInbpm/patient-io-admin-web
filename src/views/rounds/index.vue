@@ -573,9 +573,20 @@
               <span class="dot-indicator bg-green"></span>
               <span>医院标准化交班报告预览（每日 19:00 前）</span>
             </div>
-            <el-button type="success" size="small" icon="DocumentCopy" @click="handleCopyText">
-              一键复制文本
-            </el-button>
+            <div style="display: flex; align-items: center; gap: 8px;">
+              <el-button
+                v-perm="'handover:submit'"
+                type="primary"
+                size="small"
+                :loading="pushingHandover"
+                @click="handlePushToHandover"
+              >
+                一键带入交班工作台
+              </el-button>
+              <el-button type="success" size="small" icon="DocumentCopy" @click="handleCopyText">
+                一键复制文本
+              </el-button>
+            </div>
           </div>
 
           <div class="report-preview-box">
@@ -601,8 +612,10 @@ import {
 } from '@element-plus/icons-vue';
 import request from '../../utils/request';
 import { useDict } from '../../utils/dict';
+import { useWardStore } from '../../store/ward';
 
 const { label: dictLabel } = useDict('nursing_level', 'drainage_tube');
+const wardStore = useWardStore();
 
 const router = useRouter();
 
@@ -611,6 +624,7 @@ const wardList = ref<any[]>([]);
 const selectedWardId = ref<number | null>(null);
 const summaryData = ref<any>({});
 const customMemo = ref('');
+const pushingHandover = ref(false);
 const searchKey = ref('');
 
 // 筛选状态
@@ -645,21 +659,13 @@ const activeWardList = computed(() => {
   return wardList.value.filter((w: any) => w.status === 1 || w.status === undefined);
 });
 
-// 获取病区列表
+// 获取病区列表（复用全局病区上下文）
 const fetchWards = async () => {
   try {
-    const res = (await request.get('/wards/list')) as any;
-    wardList.value = res || [];
+    wardList.value = await wardStore.loadWards();
     if (activeWardList.value.length > 0) {
-      const nurseWardId = Number(localStorage.getItem('admin_ward_id'));
-      const cachedWardId = Number(sessionStorage.getItem('admin_selected_ward_id'));
-      let targetWard = null;
-      if (nurseWardId) {
-        targetWard = activeWardList.value.find((w: any) => w.id === nurseWardId);
-      }
-      if (!targetWard && cachedWardId) {
-        targetWard = activeWardList.value.find((w: any) => w.id === cachedWardId);
-      }
+      const prefer = wardStore.effectiveWardId;
+      const targetWard = prefer ? activeWardList.value.find((w: any) => w.id === prefer) : null;
       selectedWardId.value = targetWard ? targetWard.id : activeWardList.value[0].id;
       await fetchSummary();
     }
@@ -667,6 +673,24 @@ const fetchWards = async () => {
     console.error('获取病区列表失败', e);
   }
 };
+
+// 双向同步全局病区上下文
+watch(
+  () => wardStore.selectedWardId,
+  (newId) => {
+    const next = newId || wardStore.effectiveWardId;
+    if (next && next !== selectedWardId.value && activeWardList.value.some((w: any) => w.id === next)) {
+      selectedWardId.value = next;
+      fetchSummary();
+    }
+  }
+);
+
+watch(selectedWardId, (wid) => {
+  if (wid && wid !== wardStore.selectedWardId) {
+    wardStore.setWard(wid);
+  }
+});
 
 // 获取夜查房汇总（结合底层实时床位矩阵与病患档案，确保 100% 真实数据）
 const fetchSummary = async () => {
@@ -964,6 +988,56 @@ ${memoPart}----------------------------------------
 接班人：_____________   时间：19:00
 ========================================`;
 });
+
+// 叮嘱按病区+日期本地留存，避免切病区或刷新页面丢失
+const memoStorageKey = (wardId: number | null) =>
+  wardId ? `rounds_memo:${wardId}:${todayStr}` : '';
+
+watch(selectedWardId, (wid) => {
+  const key = memoStorageKey(wid);
+  customMemo.value = key ? localStorage.getItem(key) || '' : '';
+});
+
+watch(customMemo, (val) => {
+  const key = memoStorageKey(selectedWardId.value);
+  if (!key) return;
+  if (val.trim()) {
+    localStorage.setItem(key, val);
+  } else {
+    localStorage.removeItem(key);
+  }
+});
+
+// 一键带入交班工作台：直接写入当前病区夜班草稿并跳转
+const handlePushToHandover = async () => {
+  if (!selectedWardId.value) {
+    ElMessage.warning('请先选择病区');
+    return;
+  }
+  pushingHandover.value = true;
+  try {
+    await request.post('/admin/handover/draft', {
+      wardId: selectedWardId.value,
+      shiftDate: todayStr,
+      shiftType: 'NIGHT',
+      memo: customMemo.value.trim(),
+      reportText: generatedReportText.value
+    });
+    ElMessage.success('已写入今日夜班交班草稿，正在进入交班工作台');
+    router.push({
+      path: '/handover',
+      query: {
+        wardId: String(selectedWardId.value),
+        shiftDate: todayStr,
+        shiftType: 'NIGHT'
+      }
+    });
+  } catch {
+    // 交班已提交或无权写入时，拦截器已提示原因，仍方便用户去工作台查看
+  } finally {
+    pushingHandover.value = false;
+  }
+};
 
 // 一键复制
 const handleCopyText = () => {

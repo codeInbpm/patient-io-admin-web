@@ -39,11 +39,27 @@
           />
         </el-select>
 
+        <span class="filter-label">岗位角色：</span>
+        <el-select
+          v-model="filterRole"
+          placeholder="全部角色"
+          clearable
+          style="width: 130px;"
+        >
+          <el-option label="全部角色" value="" />
+          <el-option
+            v-for="o in dictOptions('nurse_role')"
+            :key="o.value"
+            :label="o.label"
+            :value="o.value"
+          />
+        </el-select>
+
         <el-input
           v-model="searchKeyword"
-          placeholder="搜索护士姓名 / 6位工号"
+          placeholder="搜索护士姓名 / 工号"
           clearable
-          style="width: 220px;"
+          style="width: 200px;"
         />
 
         <el-button @click="resetFilters">重置</el-button>
@@ -80,13 +96,27 @@
         </template>
       </el-table-column>
 
-      <el-table-column prop="jobNumber" label="工号" width="100" align="center" />
-      <el-table-column prop="realName" label="姓名" width="110" />
+      <el-table-column prop="jobNumber" label="工号" width="105" align="center" />
+      <el-table-column prop="realName" label="姓名" width="100" />
       <el-table-column prop="role" label="岗位角色" width="110" align="center">
         <template #default="{ row }">
-          <el-tag :type="row.role === 'HEAD_NURSE' ? 'danger' : 'primary'">
-            {{ dictLabel('nurse_role', row.role, '责任护士') }}
+          <el-tag :type="roleTagType(row.role)">
+            {{ dictLabel('nurse_role', row.role, '责任制') }}
           </el-tag>
+        </template>
+      </el-table-column>
+      <el-table-column prop="nurseLevel" label="能级" width="76" align="center">
+        <template #default="{ row }">
+          <el-tag v-if="row.nurseLevel" size="small" :type="row.nurseLevel === '无' ? 'info' : 'warning'" effect="plain">
+            {{ row.nurseLevel }}
+          </el-tag>
+          <span v-else style="color: #9ca3af;">-</span>
+        </template>
+      </el-table-column>
+      <el-table-column prop="workYears" label="工龄" width="76" align="center">
+        <template #default="{ row }">
+          <span v-if="row.workYears !== null && row.workYears !== undefined">{{ row.workYears }} 年</span>
+          <span v-else style="color: #9ca3af;">-</span>
         </template>
       </el-table-column>
       <el-table-column prop="hospitalName" label="所属医院" min-width="150" show-overflow-tooltip>
@@ -212,19 +242,44 @@
           </span>
         </el-form-item>
 
-        <el-form-item label="6位工号" required>
-          <el-input v-model="form.jobNumber" placeholder="如：100001 (仅限6位纯数字)" :disabled="!!form.id" />
+        <el-form-item label="工号" required>
+          <el-input v-model="form.jobNumber" placeholder="如：004393 或 YH138（支持字母、数字、-）" :disabled="!!form.id" />
         </el-form-item>
         <el-form-item label="真实姓名" required>
-          <el-input v-model="form.realName" placeholder="如：李丽" />
+          <el-input v-model="form.realName" placeholder="如：王文倩" />
         </el-form-item>
         <el-form-item label="岗位角色" required>
-          <el-radio-group v-model="form.role">
-            <el-radio v-for="o in dictOptions('nurse_role')" :key="o.value" :label="o.value">
-              {{ o.label }}
-            </el-radio>
-          </el-radio-group>
+          <el-select v-model="form.role" placeholder="请选择岗位角色（来自数据字典）" style="width: 100%;">
+            <el-option
+              v-for="o in dictOptions('nurse_role')"
+              :key="o.value"
+              :label="o.label"
+              :value="o.value"
+            />
+          </el-select>
+          <span style="font-size: 12px; color: #6b7280; margin-top: 4px;">
+            💡 角色取值来自「数据字典维护 → 医护岗位角色」，录入后可随时编辑更改
+          </span>
         </el-form-item>
+        <el-row :gutter="12">
+          <el-col :span="12">
+            <el-form-item label="能级">
+              <el-select v-model="form.nurseLevel" placeholder="请选择能级" clearable style="width: 100%;">
+                <el-option
+                  v-for="o in dictOptions('nurse_level')"
+                  :key="o.value"
+                  :label="o.label"
+                  :value="o.value"
+                />
+              </el-select>
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="工龄(年)">
+              <el-input-number v-model="form.workYears" :min="0" :max="60" style="width: 100%;" placeholder="年" />
+            </el-form-item>
+          </el-col>
+        </el-row>
         <el-form-item label="手机号码">
           <el-input v-model="form.phone" placeholder="联系手机号" />
         </el-form-item>
@@ -243,12 +298,25 @@ import { ElMessage, ElMessageBox } from 'element-plus';
 import request from '../../utils/request';
 import { useDict } from '../../utils/dict';
 
-const { options: dictOptions, label: dictLabel } = useDict('nurse_role');
+const { options: dictOptions, label: dictLabel } = useDict('nurse_role', 'nurse_level');
 
 const tableData = ref<any[]>([]);
 const searchKeyword = ref('');
 const filterBuilding = ref('');
 const filterWardId = ref<number | null>(null);
+const filterRole = ref('');
+
+const roleTagType = (role: string) => {
+  switch (role) {
+    case 'HEAD_NURSE': return 'danger';
+    case 'RESPONSIBLE': return 'primary';
+    case 'NIGHT_ROTATION': return 'warning';
+    case 'PRIMARY_DUTY': return 'success';
+    case 'OTHER': return 'info';
+    case 'CARE_WORKER': return 'info';
+    default: return 'primary';
+  }
+};
 const hospitalList = ref<any[]>([]);
 const departmentList = ref<any[]>([]);
 const allWardList = ref<any[]>([]);
@@ -308,6 +376,7 @@ const onFilterWardChange = (wardId: number | null) => {
 const resetFilters = () => {
   filterBuilding.value = '';
   filterWardId.value = null;
+  filterRole.value = '';
   searchKeyword.value = '';
   currentPage.value = 1;
 };
@@ -317,7 +386,9 @@ const form = reactive({
   id: null as any,
   jobNumber: '',
   realName: '',
-  role: 'NURSE',
+  role: 'RESPONSIBLE',
+  nurseLevel: 'N3',
+  workYears: 0 as number | null,
   hospitalId: null as any,
   hospitalName: '',
   deptId: null as any,
@@ -361,11 +432,15 @@ const filteredTableData = computed(() => {
         return false;
       }
     }
+    // 岗位角色筛选
+    if (filterRole.value && item.role !== filterRole.value) {
+      return false;
+    }
     // 关键字搜索（姓名、工号、手机号、病区名、楼宇名）
     if (searchKeyword.value.trim()) {
       const kw = searchKeyword.value.trim().toLowerCase();
       const matchName = item.realName && item.realName.toLowerCase().includes(kw);
-      const matchJob = item.jobNumber && String(item.jobNumber).includes(kw);
+      const matchJob = item.jobNumber && String(item.jobNumber).toLowerCase().includes(kw);
       const matchPhone = item.phone && String(item.phone).includes(kw);
       const matchWard = item.wardName && item.wardName.toLowerCase().includes(kw);
       const matchDept = (item.department && item.department.toLowerCase().includes(kw)) ||
@@ -398,7 +473,7 @@ const paginatedTableData = computed(() => {
 });
 
 // 筛选条件变动时重置页码为第1页
-watch([filterBuilding, filterWardId, searchKeyword], () => {
+watch([filterBuilding, filterWardId, filterRole, searchKeyword], () => {
   currentPage.value = 1;
 });
 
@@ -478,7 +553,9 @@ const handleCreate = () => {
     id: null,
     jobNumber: '',
     realName: '',
-    role: 'NURSE',
+    role: 'RESPONSIBLE',
+    nurseLevel: 'N3',
+    workYears: 0,
     hospitalId: defaultHosp.id,
     hospitalName: defaultHosp.hospitalName,
     deptId: defaultDept?.id || null,
@@ -497,8 +574,10 @@ const handleEdit = (row: any) => {
     jobNumber: row.jobNumber,
     realName: row.realName,
     role: row.role,
+    nurseLevel: row.nurseLevel || '',
+    workYears: row.workYears ?? null,
     hospitalId: row.hospitalId || (hospitalList.value[0]?.id || 1),
-    hospitalName: row.hospitalName || (hospitalList.value[0]?.hospitalName || '第一人民医院（示范本部）'),
+    hospitalName: row.hospitalName || (hospitalList.value[0]?.hospitalName || '上海市第一人民医院'),
     deptId: row.deptId,
     department: row.department,
     building: row.building || row.department,

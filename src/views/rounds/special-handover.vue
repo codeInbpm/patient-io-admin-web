@@ -35,6 +35,9 @@
           <el-button type="primary" plain :icon="Notebook" @click="goToHistoryPage">
             交接班历史清册
           </el-button>
+          <el-button type="success" plain @click="router.push('/handover')">
+            电子活页交班本（已自动同步）→
+          </el-button>
         </div>
 
         <div class="right-buttons">
@@ -60,14 +63,14 @@
             交班提交
           </el-button>
 
-          <!-- 接班护士确认接班按钮 -->
-          <el-button
+          <!-- 接班确认在小程序端手写签名完成 -->
+          <el-tag
             v-if="recordData.status === 'SUBMITTED' && !recordData.successorConfirmTime"
             type="warning"
-            @click="handleConfirmHandover"
+            effect="plain"
           >
-            确认接班
-          </el-button>
+            待接班护士小程序手写签名
+          </el-tag>
 
           <!-- 护士长核签归档按钮 -->
           <el-button
@@ -102,7 +105,17 @@
             <span v-if="recordData.successorConfirmTime" class="text-success">
               已接班 ({{ formatDateTime(recordData.successorConfirmTime) }})
             </span>
-            <span v-else class="text-warning">待确认接班</span>
+            <span v-else class="text-warning">待接班护士小程序手写签名</span>
+          </span>
+          <span class="flow-item sign-inline-wrap" v-if="recordData.successorSignatureUrl">
+            <strong>电子签名:</strong>
+            <el-image
+              :src="recordData.successorSignatureUrl"
+              :preview-src-list="[recordData.successorSignatureUrl]"
+              preview-teleported
+              fit="contain"
+              style="height: 28px; width: 88px; background: #fff; border: 1px solid #d1d5db; border-radius: 4px; vertical-align: middle; margin-left: 6px; cursor: pointer;"
+            />
           </span>
           <span class="flow-divider" v-if="recordData.headNurseSigned">|</span>
           <span class="flow-item" v-if="recordData.headNurseSigned">
@@ -775,6 +788,7 @@ const recordData = reactive<any>({
   successorNurseId: null,
   successorNurseName: '',
   successorConfirmTime: '',
+  successorSignatureUrl: '',
   handoverNotes: '',
   headNurseSigned: 0,
   headNurseSignedTime: ''
@@ -997,6 +1011,7 @@ const loadData = async () => {
       recordData.successorNurseId = res.successorNurseId;
       recordData.successorNurseName = res.successorNurseName;
       recordData.successorConfirmTime = res.successorConfirmTime;
+      recordData.successorSignatureUrl = res.successorSignatureUrl || '';
       recordData.handoverNotes = res.handoverNotes;
       recordData.headNurseSigned = res.headNurseSigned;
       recordData.headNurseSignedTime = res.headNurseSignedTime;
@@ -1092,18 +1107,6 @@ const doSubmitHandover = async () => {
   const nurseName = nurse ? nurse.realName : '';
   await handleSave('SUBMITTED', successorNurseId.value, nurseName, handoverNotes.value);
   handoverSubmitDialogVisible.value = false;
-};
-
-// 接班护士确认接班
-const handleConfirmHandover = async () => {
-  await ElMessageBox.confirm('确认已完成现场查房与床位核对，接班交接？', '确认接班', {
-    type: 'success'
-  });
-  try {
-    await request.post(`/handover/special/confirm/${recordData.id}`);
-    ElMessage.success('已完成接班确认！');
-    await loadData();
-  } catch (e) {}
 };
 
 // 护士长核签
@@ -1431,7 +1434,11 @@ const printPage = () => {
 
         <div class="print-footer-sign">
           <div class="sign-item">交班护士签名: <u>${recordData.handoverNurseName || recordData.lastEditorName || '&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;'}</u></div>
-          <div class="sign-item">接班护士签名: <u>${recordData.successorNurseName || '&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;'}</u></div>
+          <div class="sign-item">接班护士签名: ${
+            recordData.successorSignatureUrl
+              ? `<img src="${recordData.successorSignatureUrl}" style="height:28px;vertical-align:middle;margin:0 4px;" /><span>(${recordData.successorNurseName || ''})</span>`
+              : `<u>${recordData.successorNurseName || '&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;'}</u>`
+          }</div>
           <div class="sign-item">护士长审核: <u>${recordData.headNurseSigned ? '已审核归档' : '&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;'}</u></div>
         </div>
       </body>

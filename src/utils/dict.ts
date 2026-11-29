@@ -41,7 +41,30 @@ export const DICT_DEFAULTS: Record<string, DictOption[]> = {
   ],
   nurse_role: [
     { value: 'HEAD_NURSE', label: '护士长' },
-    { value: 'NURSE', label: '责任护士' }
+    { value: 'RESPONSIBLE', label: '责任制' },
+    { value: 'NIGHT_ROTATION', label: '中夜班' },
+    { value: 'PRIMARY_DUTY', label: '主班' },
+    { value: 'OTHER', label: '其他' },
+    { value: 'CARE_WORKER', label: '护理员' }
+  ],
+  nurse_level: [
+    { value: 'N4', label: 'N4' },
+    { value: 'N3', label: 'N3' },
+    { value: 'N2', label: 'N2' },
+    { value: 'N1', label: 'N1' },
+    { value: 'N0', label: 'N0' },
+    { value: '无', label: '无' }
+  ],
+  shift_type: [
+    { value: 'DAY_7', label: '日七班', extra: '07:30-19:30 交接' },
+    { value: 'NIGHT', label: '夜班', extra: '19:30-次日07:30 交接' },
+    { value: 'DAY', label: '日班', extra: '07:30-11:30 交接；13:30-17:00 交接' },
+    { value: 'SPLIT', label: '两头班', extra: '16:30-22:30 交接；次日05:30-07:30 交接' },
+    { value: 'MORNING', label: '早班', extra: '07:30-15:30' },
+    { value: 'ELEVEN_7', label: '十一七', extra: '11:30-19:30' },
+    { value: 'REST', label: '休', extra: '休息' },
+    { value: 'ANNUAL_LEAVE', label: '年休', extra: '年休假' },
+    { value: 'SICK_LEAVE', label: '病假', extra: '病假' }
   ],
   infusion_usage: [
     { value: 'ivg', label: '静滴' },

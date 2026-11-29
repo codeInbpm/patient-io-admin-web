@@ -77,6 +77,12 @@ const routes: RouteRecordRaw[] = [
         meta: { title: '病患档案管理', perm: 'patient:view', roles: CLINICAL }
       },
       {
+        path: '/schedule',
+        name: 'Schedule',
+        component: () => import('../views/schedule/index.vue'),
+        meta: { title: '护士排班表', perm: 'assignment:view', roles: CLINICAL }
+      },
+      {
         path: '/assignment',
         name: 'Assignment',
         component: () => import('../views/assignment/index.vue'),
@@ -227,6 +233,21 @@ router.beforeEach(async (to, _from, next) => {
   }
 
   next();
+});
+
+router.afterEach((to) => {
+  if (to.path === '/login') return;
+  const title = to.meta?.title as string | undefined;
+  if (!title) return;
+  import('../store/ui')
+    .then(({ useUiStore }) => {
+      try {
+        useUiStore().recordVisit(to.path, title);
+      } catch {
+        // Pinia 尚未就绪时忽略
+      }
+    })
+    .catch(() => undefined);
 });
 
 export default router;

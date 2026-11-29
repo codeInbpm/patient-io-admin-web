@@ -291,7 +291,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue';
+import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import {
   Refresh,
@@ -308,6 +308,8 @@ import {
 import request from '../../utils/request';
 import { isHeadNurse } from '../../utils/auth';
 import { useNoticeStore } from '../../store/notice';
+import { useWardStore } from '../../store/ward';
+import { useRoute } from 'vue-router';
 
 interface FeedbackItem {
   id: number;
@@ -339,7 +341,9 @@ interface FeedbackItem {
   handleMinutes: number | null;
 }
 
+const route = useRoute();
 const notice = useNoticeStore();
+const wardStore = useWardStore();
 const canHandle = isHeadNurse();
 
 const wards = ref<any[]>([]);
@@ -461,11 +465,36 @@ const actionLabel = (a: string) => {
 
 const loadWards = async () => {
   try {
-    wards.value = ((await request.get('/wards/list')) as any) || [];
+    wards.value = await wardStore.loadWards();
+    const qWard = Number(route.query.wardId || 0);
+    if (qWard > 0) {
+      wardId.value = qWard;
+      wardStore.setWard(qWard);
+    } else {
+      wardId.value = wardStore.selectedWardId || undefined;
+    }
   } catch (e) {
     wards.value = [];
   }
 };
+
+watch(
+  () => wardStore.selectedWardId,
+  (newId) => {
+    const next = newId || undefined;
+    if (next !== wardId.value) {
+      wardId.value = next;
+      reload();
+    }
+  }
+);
+
+watch(wardId, (val) => {
+  const normalized = val || null;
+  if (normalized !== wardStore.selectedWardId) {
+    wardStore.setWard(normalized);
+  }
+});
 
 const load = async () => {
   loading.value = true;

@@ -8,7 +8,6 @@
           <span class="badge-text">实时临床数据监控系统</span>
         </div>
         <h1 class="header-title">
-          <span class="title-icon">🏥</span>
           <span>{{ hospitalTitle }} · 医疗运行与出入量监测总览</span>
         </h1>
         <p class="header-subtitle">
@@ -47,17 +46,54 @@
             icon="DocumentChecked"
             @click="goToRounds"
           >
-            夜查房交班直通车
+            进入夜查房交班
           </el-button>
         </div>
       </div>
     </div>
 
-    <!-- 第一层：四大核心运营指标矩阵 -->
+    <!-- F9 控制条：时间范围 + 全局病区提示 + 自动刷新 + 数据截至时间戳 -->
+    <div class="dash-toolbar">
+      <div class="toolbar-left">
+        <el-radio-group v-model="rangePreset" size="small" @change="onRangePresetChange">
+          <el-radio-button label="today">今日</el-radio-button>
+          <el-radio-button label="7d">近 7 日</el-radio-button>
+          <el-radio-button label="30d">近 30 日</el-radio-button>
+          <el-radio-button label="custom">自定义</el-radio-button>
+        </el-radio-group>
+        <el-date-picker
+          v-if="rangePreset === 'custom'"
+          v-model="customRange"
+          type="daterange"
+          size="small"
+          value-format="YYYY-MM-DD"
+          range-separator="至"
+          start-placeholder="开始日期"
+          end-placeholder="结束日期"
+          style="width: 240px;"
+          @change="fetchOverview"
+        />
+        <el-tag size="small" effect="plain" type="info">
+          当前范围：{{ wardStore.currentWardName }} · {{ rangeLabel }}
+        </el-tag>
+      </div>
+      <div class="toolbar-right">
+        <span class="data-stamp">数据截至 {{ lastUpdatedStr }}</span>
+        <el-switch
+          v-model="autoRefresh"
+          size="small"
+          inline-prompt
+          active-text="自动刷新"
+          inactive-text="手动"
+        />
+      </div>
+    </div>
+
+    <!-- 第一层：四大核心运营指标矩阵（均可点击下钻） -->
     <el-row :gutter="16" class="metric-row">
       <!-- 在院病患总数 -->
       <el-col :xs="24" :sm="12" :md="6">
-        <div class="kpi-card theme-blue">
+        <div class="kpi-card theme-blue kpi-clickable" @click="router.push('/patient')">
           <div class="kpi-main">
             <div class="kpi-label">
               <span>在院患者总数</span>
@@ -89,7 +125,7 @@
 
       <!-- 床位占用情况 -->
       <el-col :xs="24" :sm="12" :md="6">
-        <div class="kpi-card theme-amber">
+        <div class="kpi-card theme-amber kpi-clickable" @click="router.push('/assignment')">
           <div class="kpi-main">
             <div class="kpi-label">
               <span>全院床位占用率</span>
@@ -123,11 +159,11 @@
 
       <!-- 今日出入量记录总数 -->
       <el-col :xs="24" :sm="12" :md="6">
-        <div class="kpi-card theme-teal">
+        <div class="kpi-card theme-teal kpi-clickable" @click="router.push('/rounds')">
           <div class="kpi-main">
             <div class="kpi-label">
-              <span>今日出入量记录总数</span>
-              <el-tag size="small" type="success" effect="plain">今日活跃</el-tag>
+              <span>{{ rangePreset === 'today' ? '今日出入量记录总数' : '区间出入量记录总数' }}</span>
+              <el-tag size="small" type="success" effect="plain">点击巡查</el-tag>
             </div>
             <div class="kpi-value-box">
               <span class="kpi-number text-teal">{{ overview.todayTotalRecordCount || (overview.todayIntakeRecordCount || 0) + (overview.todayOutputRecordCount || 0) }}</span>
@@ -136,12 +172,12 @@
           </div>
           <div class="kpi-footer">
             <div class="sub-metric">
-              <span class="label">💧 入量记录</span>
+              <span class="label">入量记录</span>
               <span class="val text-success">{{ overview.todayIntakeRecordCount || 0 }} 条</span>
             </div>
             <div class="divider"></div>
             <div class="sub-metric">
-              <span class="label">🚽 出量记录</span>
+              <span class="label">出量记录</span>
               <span class="val text-warning">{{ overview.todayOutputRecordCount || 0 }} 条</span>
             </div>
           </div>
@@ -150,7 +186,7 @@
 
       <!-- 医护资源与管道监控 -->
       <el-col :xs="24" :sm="12" :md="6">
-        <div class="kpi-card theme-indigo">
+        <div class="kpi-card theme-indigo kpi-clickable" @click="router.push({ path: '/patient', query: { hasTube: '1' } })">
           <div class="kpi-main">
             <div class="kpi-label">
               <span>医护在岗 & 管道监护</span>
@@ -175,6 +211,104 @@
         </div>
       </el-col>
     </el-row>
+
+    <!-- F9 新增：今日最需关注聚合区 -->
+    <div class="focus-panel">
+      <div class="focus-head">
+        <div class="focus-title">
+          <span class="focus-dot"></span>
+          <span>今日最需关注</span>
+          <span class="focus-sub">聚合待处理高优告警、临床反馈与出入量失衡患者，一步直达</span>
+        </div>
+        <div class="focus-links">
+          <el-button link type="danger" size="small" @click="router.push('/alerts')">
+            告警中心 ({{ focusAlerts.length }}) →
+          </el-button>
+          <el-button link type="warning" size="small" @click="router.push('/feedback')">
+            反馈中心 ({{ focusFeedbacks.length }}) →
+          </el-button>
+        </div>
+      </div>
+
+      <el-row :gutter="14">
+        <el-col :xs="24" :md="8">
+          <div class="focus-col">
+            <div class="focus-col-title">
+              <span>待处理告警</span>
+              <el-tag size="small" :type="focusAlerts.length ? 'danger' : 'success'" effect="plain">
+                {{ focusAlerts.length }} 条
+              </el-tag>
+            </div>
+            <div v-if="focusAlerts.length" class="focus-list">
+              <div
+                v-for="a in focusAlerts.slice(0, 4)"
+                :key="a.alertKey"
+                class="focus-item"
+                @click="router.push('/alerts')"
+              >
+                <el-tag :type="a.level === 'HIGH' ? 'danger' : 'warning'" size="small" effect="dark">
+                  {{ a.level === 'HIGH' ? '高优' : '预警' }}
+                </el-tag>
+                <span class="focus-item-text">{{ a.title || a.summary || a.bedNo }}</span>
+                <span class="focus-item-meta">{{ a.wardName || '' }}</span>
+              </div>
+            </div>
+            <div v-else class="focus-empty">暂无待处理告警</div>
+          </div>
+        </el-col>
+
+        <el-col :xs="24" :md="8">
+          <div class="focus-col">
+            <div class="focus-col-title">
+              <span>待处理反馈 / 症状</span>
+              <el-tag size="small" :type="focusFeedbacks.length ? 'warning' : 'success'" effect="plain">
+                {{ focusFeedbacks.length }} 条
+              </el-tag>
+            </div>
+            <div v-if="focusFeedbacks.length" class="focus-list">
+              <div
+                v-for="f in focusFeedbacks.slice(0, 4)"
+                :key="f.id"
+                class="focus-item"
+                @click="router.push('/feedback')"
+              >
+                <el-tag :type="f.overdue ? 'danger' : 'warning'" size="small" effect="plain">
+                  {{ f.overdue ? '超时' : (f.bedNo ? `${f.bedNo}床` : '待办') }}
+                </el-tag>
+                <span class="focus-item-text">{{ f.patientName }}：{{ f.reason || f.itemName || '反馈待处理' }}</span>
+              </div>
+            </div>
+            <div v-else class="focus-empty">暂无待处理临床反馈</div>
+          </div>
+        </el-col>
+
+        <el-col :xs="24" :md="8">
+          <div class="focus-col">
+            <div class="focus-col-title">
+              <span>出入量失衡患者</span>
+              <el-tag size="small" :type="(overview.abnormalPatientList || []).length ? 'danger' : 'success'" effect="plain">
+                {{ (overview.abnormalPatientList || []).length }} 人
+              </el-tag>
+            </div>
+            <div v-if="(overview.abnormalPatientList || []).length" class="focus-list">
+              <div
+                v-for="p in (overview.abnormalPatientList || []).slice(0, 4)"
+                :key="p.patientId"
+                class="focus-item"
+                @click="openPatient360(p.patientId)"
+              >
+                <el-tag type="danger" size="small" effect="plain">{{ formatBedNo(p.bedNo) }}</el-tag>
+                <span class="focus-item-text">{{ p.patientName }}（净差 {{ formatNetBalance(p.netBalance) }} ml）</span>
+                <span class="focus-item-meta">360 ↗</span>
+              </div>
+            </div>
+            <div v-else class="focus-empty">今日暂无出入量失衡患者</div>
+          </div>
+        </el-col>
+      </el-row>
+    </div>
+
+    <PatientDrawer v-model="drawerVisible" :patient-id="drawerPatientId" />
 
     <!-- 第二层：今日出入液量天平平衡看板 & 近7日趋势可视化 -->
     <el-row :gutter="16" class="section-row">
@@ -615,7 +749,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, computed } from 'vue';
+import { ref, onMounted, onBeforeUnmount, computed, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import {
@@ -629,8 +763,36 @@ import {
   DocumentCopy
 } from '@element-plus/icons-vue';
 import request from '../../utils/request';
+import { useWardStore } from '../../store/ward';
+import PatientDrawer from '../../components/PatientDrawer.vue';
 
 const router = useRouter();
+const wardStore = useWardStore();
+
+const rangePreset = ref<'today' | '7d' | '30d' | 'custom'>('today');
+const customRange = ref<string[]>([]);
+const autoRefresh = ref(true);
+const lastUpdatedStr = ref('—');
+const focusAlerts = ref<any[]>([]);
+const focusFeedbacks = ref<any[]>([]);
+const drawerVisible = ref(false);
+const drawerPatientId = ref<number | null>(null);
+
+const openPatient360 = (pid: number) => {
+  if (!pid) return;
+  drawerPatientId.value = pid;
+  drawerVisible.value = true;
+};
+
+const rangeLabel = computed(() => {
+  if (rangePreset.value === 'today') return '今日';
+  if (rangePreset.value === '7d') return '近 7 日';
+  if (rangePreset.value === '30d') return '近 30 日';
+  if (customRange.value && customRange.value.length === 2) {
+    return `${customRange.value[0]} ~ ${customRange.value[1]}`;
+  }
+  return '自定义';
+});
 
 const formatBedNo = (bedNo: any) => {
   if (!bedNo || bedNo === '-') return '-';
@@ -653,7 +815,7 @@ const updateCurrentTime = () => {
   const weekDay = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'][d.getDay()];
   currentTimeStr.value = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())} ${weekDay}`;
 };
-setInterval(updateCurrentTime, 1000);
+const clockTimer = window.setInterval(updateCurrentTime, 1000);
 updateCurrentTime();
 
 // 当前班次
@@ -774,7 +936,10 @@ const maxTrendCount = computed(() => {
 });
 
 const calcBarX = (idx: number) => {
-  return 55 + idx * 60;
+  const count = Math.max(trendData.value.length, 1);
+  if (count <= 7) return 55 + idx * 60;
+  const step = 410 / count;
+  return Math.round(45 + idx * step);
 };
 
 const calcBarY = (count: number) => {
@@ -792,12 +957,36 @@ const sumTrendTotal = computed(() => {
   return trendData.value.reduce((acc: number, cur: any) => acc + (cur.intakeCount || 0) + (cur.outputCount || 0), 0);
 });
 
-// 获取概览数据
+const onRangePresetChange = () => {
+  if (rangePreset.value !== 'custom') {
+    fetchOverview();
+  }
+};
+
+// 获取概览数据 + 今日最需关注聚合
 const fetchOverview = async () => {
   loading.value = true;
   try {
-    const res = await request.get('/admin/dashboard/overview');
-    overview.value = res;
+    const params: Record<string, any> = {};
+    if (wardStore.selectedWardId) params.wardId = wardStore.selectedWardId;
+    if (rangePreset.value === 'today') params.days = 1;
+    else if (rangePreset.value === '7d') params.days = 7;
+    else if (rangePreset.value === '30d') params.days = 30;
+    else if (customRange.value && customRange.value.length === 2) {
+      params.startDate = customRange.value[0];
+      params.endDate = customRange.value[1];
+    }
+
+    const wardParam = wardStore.selectedWardId ? { wardId: wardStore.selectedWardId } : {};
+    const [res, alertRes, fbRes]: any = await Promise.all([
+      request.get('/admin/dashboard/overview', { params }),
+      request.get('/admin/alerts', { params: { ...wardParam, status: 'OPEN' } }).catch(() => null),
+      request.get('/admin/feedback/list', { params: { ...wardParam, status: 'PENDING', page: 1, size: 5 } }).catch(() => null)
+    ]);
+    overview.value = res || {};
+    focusAlerts.value = alertRes?.items || [];
+    focusFeedbacks.value = fbRes?.items || [];
+    lastUpdatedStr.value = new Date().toLocaleTimeString('zh-CN', { hour12: false });
   } catch (error) {
     console.error('获取概览看板数据失败', error);
   } finally {
@@ -839,10 +1028,158 @@ const copyFastRoundsText = () => {
   });
 };
 
-onMounted(fetchOverview);
+let refreshTimer: number | undefined;
+
+watch(
+  () => wardStore.selectedWardId,
+  () => {
+    fetchOverview();
+  }
+);
+
+onMounted(() => {
+  fetchOverview();
+  refreshTimer = window.setInterval(() => {
+    if (autoRefresh.value && document.visibilityState === 'visible') {
+      fetchOverview();
+    }
+  }, 60000);
+});
+
+onBeforeUnmount(() => {
+  window.clearInterval(clockTimer);
+  if (refreshTimer) window.clearInterval(refreshTimer);
+});
 </script>
 
 <style scoped>
+.dash-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 14px;
+  margin-bottom: 14px;
+  padding: 10px 14px;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+}
+.toolbar-left,
+.toolbar-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.data-stamp {
+  font-size: 12px;
+  color: #64748b;
+}
+.kpi-clickable {
+  cursor: pointer;
+  transition: transform 0.16s ease, box-shadow 0.16s ease;
+}
+.kpi-clickable:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 8px 20px rgba(15, 23, 42, 0.08);
+}
+.focus-panel {
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  padding: 14px 16px;
+  margin-bottom: 16px;
+}
+.focus-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+  flex-wrap: wrap;
+}
+.focus-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 15px;
+  font-weight: 700;
+  color: #0f172a;
+}
+.focus-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #ef4444;
+}
+.focus-sub {
+  font-size: 12px;
+  font-weight: 400;
+  color: #64748b;
+}
+.focus-links {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.focus-col {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  padding: 10px 12px;
+  min-height: 128px;
+}
+.focus-col-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 13px;
+  font-weight: 600;
+  color: #334155;
+  margin-bottom: 8px;
+}
+.focus-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.focus-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: #ffffff;
+  border: 1px solid #eef2f7;
+  cursor: pointer;
+  font-size: 12px;
+  transition: border-color 0.15s, background 0.15s;
+}
+.focus-item:hover {
+  border-color: #93c5fd;
+  background: #eff6ff;
+}
+.focus-item-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #1e293b;
+}
+.focus-item-meta {
+  flex-shrink: 0;
+  font-size: 11px;
+  color: #64748b;
+}
+.focus-empty {
+  padding: 24px 0;
+  text-align: center;
+  font-size: 12px;
+  color: #94a3b8;
+}
 .dashboard-page {
   padding: 20px 24px;
   background-color: #f8fafc;

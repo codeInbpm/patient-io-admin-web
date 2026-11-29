@@ -129,7 +129,7 @@
         </el-table-column>
 
         <!-- 接班护士 & 确认时间 -->
-        <el-table-column label="接班护士" min-width="150" align="center">
+        <el-table-column label="接班护士" min-width="180" align="center">
           <template #default="{ row }">
             <div class="nurse-cell" v-if="row.successorNurseName">
               <span class="nurse-name">{{ row.successorNurseName }}</span>
@@ -137,8 +137,16 @@
                 已确认: {{ formatTime(row.successorConfirmTime) }}
               </span>
               <span class="cell-time text-warning" v-else-if="row.status === 'SUBMITTED'">
-                待确认接班
+                待小程序手写签名
               </span>
+              <el-image
+                v-if="row.successorSignatureUrl"
+                :src="row.successorSignatureUrl"
+                :preview-src-list="[row.successorSignatureUrl]"
+                preview-teleported
+                fit="contain"
+                style="height: 26px; width: 84px; margin-top: 4px; background: #fff; border: 1px solid #e2e8f0; border-radius: 4px; cursor: pointer;"
+              />
             </div>
             <span v-else class="text-muted">待指定</span>
           </template>
@@ -162,18 +170,10 @@
         </el-table-column>
 
         <!-- 操作栏 -->
-        <el-table-column label="操作" width="170" align="center" fixed="right">
+        <el-table-column label="操作" width="140" align="center" fixed="right">
           <template #default="{ row }">
             <el-button type="primary" link @click="openHandoverDetail(row)">
               调取交接单
-            </el-button>
-            <el-button
-              v-if="row.status === 'SUBMITTED' && !row.successorConfirmTime"
-              type="warning"
-              link
-              @click="quickConfirm(row)"
-            >
-              确认接班
             </el-button>
           </template>
         </el-table-column>
@@ -275,17 +275,6 @@ const openHandoverDetail = (row: any) => {
       date: row.handoverDate
     }
   });
-};
-
-const quickConfirm = async (row: any) => {
-  await ElMessageBox.confirm(`确认完成现场巡视查房，接班【${row.handoverDate}】的特殊交接单？`, '确认接班', {
-    type: 'success'
-  });
-  try {
-    await request.post(`/handover/special/confirm/${row.id}`);
-    ElMessage.success('已完成接班确认！');
-    await handleSearch();
-  } catch (e) {}
 };
 
 onMounted(async () => {

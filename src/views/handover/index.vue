@@ -13,8 +13,12 @@
         </el-select>
         <el-date-picker v-model="shiftDate" type="date" value-format="YYYY-MM-DD" style="width: 140px" @change="loadAll" />
         <el-radio-group v-model="shiftType" @change="loadAll">
+          <el-radio-button label="DAY_7">日七班</el-radio-button>
           <el-radio-button label="NIGHT">夜班</el-radio-button>
-          <el-radio-button label="DAY">白班</el-radio-button>
+          <el-radio-button label="DAY">日班</el-radio-button>
+          <el-radio-button label="SPLIT">两头班</el-radio-button>
+          <el-radio-button label="MORNING">早班</el-radio-button>
+          <el-radio-button label="ELEVEN_7">十一七</el-radio-button>
         </el-radio-group>
       </div>
     </div>
@@ -36,12 +40,64 @@
       <div class="status-right">
         <span class="save-hint" v-if="dirty && editable">正在自动保存…</span>
         <span class="save-hint saved" v-else-if="lastSaved && editable">草稿已保存 {{ lastSaved }}</span>
+        <el-button @click="printA4" :disabled="!record && !memo.trim() && !reportText.trim()">
+          A4 打印交班单
+        </el-button>
         <el-button v-if="record && record.reopenable && canEdit" @click="reopen">撤销提交</el-button>
         <el-button v-if="editable" :loading="saving" @click="saveDraft(true)">保存草稿</el-button>
         <el-button v-if="record && record.submittable && canEdit" type="primary" @click="submit">提交交班</el-button>
       </div>
     </div>
 
+    <!-- 排班联动条：自动带出当前当班交班护士与下一班接班护士 -->
+    <div class="roster-bar" v-if="roster">
+      <div class="roster-item">
+        <span class="roster-label">当班交班：</span>
+        <template v-if="roster.currentDuty && roster.currentDuty.length > 0">
+          <el-tag
+            v-for="n in roster.currentDuty"
+            :key="n.nurseId"
+            size="small"
+            type="primary"
+            effect="light"
+            style="margin-right: 6px"
+          >
+            {{ n.realName }}<template v-if="n.dutyGroupName">({{ n.dutyGroupName }})</template>
+          </el-tag>
+        </template>
+        <span v-else class="roster-empty">该班次暂未排班</span>
+      </div>
+      <div class="roster-item">
+        <span class="roster-label">下班接班（{{ roster.handoverRule }}）：</span>
+        <template v-if="roster.nextDuty && roster.nextDuty.length > 0">
+          <el-tag
+            v-for="n in roster.nextDuty"
+            :key="n.nurseId"
+            size="small"
+            type="success"
+            effect="light"
+            style="margin-right: 6px"
+          >
+            {{ n.realName }}·{{ n.shiftName }}
+          </el-tag>
+        </template>
+        <span v-else class="roster-empty">下一班暂未排班</span>
+      </div>
+      <el-button link type="primary" size="small" @click="router.push('/schedule')">前往排班表</el-button>
+    </div>
+
+    <!-- 主视图切换：电子活页交班本（逐床） vs 交班报告与叮嘱 -->
+    <el-tabs v-model="activeViewTab" class="ho-tabs">
+      <el-tab-pane label="📋 电子活页交班本（逐床黑红字 · 联动图5）" name="sheet">
+        <BedHandoverSheet
+          :ward-id="wardId"
+          :shift-date="shiftDate"
+          :shift-type="shiftType"
+          :ward-name="currentWardName"
+          @report-generated="onReportGenerated"
+        />
+      </el-tab-pane>
+      <el-tab-pane label="📝 交班报告与签字存档" name="report">
     <div class="grid">
       <div class="editor">
         <section class="panel">
@@ -144,16 +200,24 @@
         </section>
       </aside>
     </div>
+      </el-tab-pane>
+    </el-tabs>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { Edit, Finished, CircleCheck, Warning } from '@element-plus/icons-vue';
 import request from '../../utils/request';
 import { isHeadNurse } from '../../utils/auth';
+import { useWardStore } from '../../store/ward';
+import BedHandoverSheet from '../../components/BedHandoverSheet.vue';
 
+const route = useRoute();
+const router = useRouter();
+const wardStore = useWardStore();
 const canEdit = isHeadNurse();
 
 const today = () => {
@@ -174,6 +238,19 @@ const saving = ref(false);
 const lastSaved = ref('');
 const patients = ref<any[]>([]);
 const history = ref<any[]>([]);
+const roster = ref<any>(null);
+const activeViewTab = ref<'sheet' | 'report'>('sheet');
+
+const currentWardName = computed(() => {
+  const hit = wards.value.find((w: any) => w.id === wardId.value);
+  return hit ? hit.wardName : '';
+});
+
+const onReportGenerated = async (text: string) => {
+  reportText.value = text;
+  await loadCurrent();
+  activeViewTab.value = 'report';
+};
 
 const editable = computed(() => !record.value || record.value.editable);
 const statusClass = computed(() => {
@@ -230,18 +307,25 @@ watch([memo, reportText], () => {
 
 const loadWards = async () => {
   try {
-    wards.value = ((await request.get('/wards/list')) as any) || [];
+    wards.value = await wardStore.loadWards();
     if (!wardId.value && wards.value.length > 0) {
-      // 优先沿用上次选择，其次回落到护士长本人所属病区，最后才取第一个
-      const stored = Number(localStorage.getItem('last_ward_id') || 0);
-      const own = Number(localStorage.getItem('admin_ward_id') || 0);
-      const prefer = stored || own;
-      wardId.value = prefer && wards.value.some((w: any) => w.id === prefer) ? prefer : wards.value[0].id;
+      wardId.value = wardStore.effectiveWardId || wards.value[0].id;
     }
   } catch {
     wards.value = [];
   }
 };
+
+watch(
+  () => wardStore.selectedWardId,
+  (newId) => {
+    const next = newId || wardStore.effectiveWardId;
+    if (next && next !== wardId.value && wards.value.some((w: any) => w.id === next)) {
+      wardId.value = next;
+      loadAll();
+    }
+  }
+);
 
 const loadCurrent = async () => {
   if (!wardId.value) return;
@@ -284,11 +368,20 @@ const loadHistory = async () => {
   }
 };
 
+const loadRoster = async () => {
+  if (!wardId.value) return;
+  try {
+    roster.value = await request.get('/admin/schedule/handover-roster', {
+      params: { wardId: wardId.value, date: shiftDate.value, shiftCode: shiftType.value }
+    });
+  } catch {
+    roster.value = null;
+  }
+};
+
 const loadAll = async () => {
-  localStorage.setItem('last_ward_id', String(wardId.value || ''));
-  await loadCurrent();
-  await loadPatients();
-  await loadHistory();
+  if (wardId.value) wardStore.setWard(wardId.value);
+  await Promise.all([loadCurrent(), loadPatients(), loadHistory(), loadRoster()]);
 };
 
 const saveDraft = async (manual = false) => {
@@ -367,6 +460,147 @@ const insertPatient = (p: any) => {
   memo.value = memo.value ? `${memo.value}\n${line}` : line;
 };
 
+const escapeHtml = (s?: string) =>
+  String(s || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+
+/** A4 专用打印模板：隐藏系统导航，规范页眉页脚，直接嵌入小程序接班电子签名图 */
+const printA4 = () => {
+  const hospitalName = localStorage.getItem('admin_hospital_name') || '夜婷护记智慧临床护理平台';
+  const wardName =
+    record.value?.wardName ||
+    wards.value.find((w: any) => w.id === wardId.value)?.wardName ||
+    '未指定病区';
+  const shiftLabelMap: Record<string, string> = {
+    DAY_7: '日七班 (07:30-19:30)',
+    NIGHT: '夜班 (19:30-次日07:30)',
+    DAY: '日班 (07:30-11:30 / 13:30-17:00)',
+    SPLIT: '两头班 (16:30-22:30 / 次日05:30-07:30)',
+    MORNING: '早班 (07:30-15:30)',
+    ELEVEN_7: '十一七 (11:30-19:30)'
+  };
+  const shiftLabel = shiftLabelMap[shiftType.value] || shiftType.value;
+  const statusLabel = record.value?.statusLabel || '草稿';
+  const printTime = new Date().toLocaleString('zh-CN', { hour12: false });
+
+  const statsEntries = Object.entries(stats.value);
+  const statsHtml = statsEntries.length
+    ? `<div class="stats-grid">${statsEntries
+        .map(
+          ([k, v]) =>
+            `<div class="stat-box"><div class="stat-val">${escapeHtml(String(v))}</div><div class="stat-lbl">${escapeHtml(statsLabel(k))}</div></div>`
+        )
+        .join('')}</div>`
+    : '';
+
+  const signImgHtml = record.value?.signatureUrl
+    ? `<img src="${record.value.signatureUrl}" class="sign-img" alt="接班电子签名" />`
+    : '<span class="sign-line"></span>';
+
+  const iframe = document.createElement('iframe');
+  iframe.style.position = 'fixed';
+  iframe.style.right = '0';
+  iframe.style.bottom = '0';
+  iframe.style.width = '0';
+  iframe.style.height = '0';
+  iframe.style.border = '0';
+  document.body.appendChild(iframe);
+
+  const doc = iframe.contentWindow?.document;
+  if (!doc) {
+    document.body.removeChild(iframe);
+    return;
+  }
+
+  doc.open();
+  doc.write(`<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <title>护理交接班记录单 - ${escapeHtml(wardName)} - ${escapeHtml(shiftDate.value)}</title>
+  <style>
+    @page { size: A4 portrait; margin: 14mm 16mm; }
+    * { box-sizing: border-box; }
+    body { font-family: "Microsoft YaHei", "PingFang SC", sans-serif; color: #111827; font-size: 12px; line-height: 1.65; margin: 0; }
+    .doc-head { text-align: center; border-bottom: 2px solid #1e293b; padding-bottom: 10px; margin-bottom: 14px; }
+    .hosp { font-size: 13px; color: #475569; letter-spacing: 1px; }
+    .title { font-size: 20px; font-weight: 700; margin: 4px 0 8px; letter-spacing: 2px; }
+    .meta { display: flex; justify-content: space-between; font-size: 12px; color: #334155; flex-wrap: wrap; gap: 8px; }
+    .stats-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 14px; }
+    .stat-box { border: 1px solid #cbd5e1; border-radius: 4px; padding: 8px; text-align: center; }
+    .stat-val { font-size: 18px; font-weight: 700; color: #0f172a; }
+    .stat-lbl { font-size: 11px; color: #64748b; }
+    .sec { border: 1px solid #cbd5e1; border-radius: 4px; margin-bottom: 12px; page-break-inside: avoid; }
+    .sec-title { background: #f1f5f9; border-bottom: 1px solid #cbd5e1; padding: 6px 10px; font-weight: 700; font-size: 13px; }
+    .sec-body { padding: 10px 12px; white-space: pre-wrap; word-break: break-word; min-height: 54px; }
+    .sign-area { margin-top: 20px; border: 1px solid #cbd5e1; border-radius: 4px; padding: 12px 16px; display: grid; grid-template-columns: 1fr 1fr; gap: 16px; page-break-inside: avoid; }
+    .sign-col { display: flex; flex-direction: column; gap: 6px; }
+    .sign-row { display: flex; align-items: center; gap: 8px; min-height: 36px; }
+    .sign-label { font-weight: 600; color: #334155; }
+    .sign-line { display: inline-block; width: 140px; border-bottom: 1px solid #334155; height: 22px; }
+    .sign-img { height: 42px; max-width: 160px; object-fit: contain; border-bottom: 1px solid #cbd5e1; }
+    .doc-foot { margin-top: 14px; display: flex; justify-content: space-between; font-size: 11px; color: #64748b; border-top: 1px dashed #cbd5e1; padding-top: 6px; }
+  </style>
+</head>
+<body>
+  <div class="doc-head">
+    <div class="hosp">${escapeHtml(hospitalName)}</div>
+    <div class="title">护理交接班记录单</div>
+    <div class="meta">
+      <span><strong>病区：</strong>${escapeHtml(wardName)}</span>
+      <span><strong>交班日期：</strong>${escapeHtml(shiftDate.value)}</span>
+      <span><strong>班次：</strong>${escapeHtml(shiftLabel)}</span>
+      <span><strong>状态：</strong>${escapeHtml(statusLabel)}</span>
+    </div>
+  </div>
+  ${statsHtml}
+  <div class="sec">
+    <div class="sec-title">一、护士长叮嘱与重点注意事项</div>
+    <div class="sec-body">${escapeHtml(memo.value.trim() || '（无特别叮嘱）')}</div>
+  </div>
+  <div class="sec">
+    <div class="sec-title">二、交班报告正文</div>
+    <div class="sec-body">${escapeHtml(reportText.value.trim() || '（未填写报告正文）')}</div>
+  </div>
+  <div class="sign-area">
+    <div class="sign-col">
+      <div class="sign-row"><span class="sign-label">交班人：</span><span>${escapeHtml(record.value?.submitByName || '________________')}</span></div>
+      <div class="sign-row"><span class="sign-label">提交时间：</span><span>${escapeHtml(fmt(record.value?.submitTime))}</span></div>
+    </div>
+    <div class="sign-col">
+      <div class="sign-row"><span class="sign-label">接班人：</span><span>${escapeHtml(record.value?.receiverName || '（待小程序确认）')}</span></div>
+      <div class="sign-row"><span class="sign-label">电子签名：</span>${signImgHtml}</div>
+      <div class="sign-row"><span class="sign-label">确认时间：</span><span>${escapeHtml(fmt(record.value?.receiveTime))}</span></div>
+    </div>
+  </div>
+  <div class="doc-foot">
+    <span>单据编号：${escapeHtml(record.value?.id ? `HO-${record.value.id}` : '草稿未归档')}</span>
+    <span>打印时间：${escapeHtml(printTime)}</span>
+  </div>
+</body>
+</html>`);
+  doc.close();
+
+  const doPrint = () => {
+    iframe.contentWindow?.focus();
+    iframe.contentWindow?.print();
+    setTimeout(() => {
+      if (iframe.parentNode) document.body.removeChild(iframe);
+    }, 1000);
+  };
+
+  // 等待签名图加载完成后再触发打印，避免签名空白
+  const img = doc.querySelector('img');
+  if (img && !img.complete) {
+    img.onload = () => setTimeout(doPrint, 120);
+    img.onerror = () => setTimeout(doPrint, 120);
+  } else {
+    setTimeout(doPrint, 200);
+  }
+};
+
 const openHistory = async (h: any) => {
   shiftDate.value = h.shiftDate;
   shiftType.value = h.shiftType;
@@ -374,6 +608,14 @@ const openHistory = async (h: any) => {
 };
 
 onMounted(async () => {
+  const qWard = Number(route.query.wardId || 0);
+  if (qWard > 0) wardId.value = qWard;
+  if (typeof route.query.shiftDate === 'string' && route.query.shiftDate) {
+    shiftDate.value = route.query.shiftDate;
+  }
+  if (route.query.shiftType === 'DAY' || route.query.shiftType === 'NIGHT') {
+    shiftType.value = route.query.shiftType;
+  }
   await loadWards();
   await loadAll();
 });
@@ -678,5 +920,32 @@ onBeforeUnmount(() => {
   .grid {
     grid-template-columns: minmax(0, 1fr) 280px;
   }
+}
+.roster-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 18px;
+  padding: 10px 14px;
+  margin-bottom: 14px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  font-size: 13px;
+}
+.roster-item {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.roster-label {
+  color: #475569;
+  font-weight: 500;
+}
+.roster-empty {
+  color: #94a3b8;
+  font-size: 12px;
 }
 </style>

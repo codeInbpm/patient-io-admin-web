@@ -285,15 +285,17 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, onUnmounted, reactive, ref } from 'vue';
+import { onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { Refresh, CircleCheck } from '@element-plus/icons-vue';
 import request from '../../utils/request';
 import { useNoticeStore } from '../../store/notice';
+import { useWardStore } from '../../store/ward';
 
 const router = useRouter();
 const notice = useNoticeStore();
+const wardStore = useWardStore();
 
 const wards = ref<any[]>([]);
 const wardId = ref<number | undefined>(undefined);
@@ -349,11 +351,30 @@ const submitting = ref(false);
 
 const loadWards = async () => {
   try {
-    wards.value = ((await request.get('/wards/list')) as any) || [];
+    wards.value = await wardStore.loadWards();
+    wardId.value = wardStore.selectedWardId || undefined;
   } catch {
     wards.value = [];
   }
 };
+
+watch(
+  () => wardStore.selectedWardId,
+  (newId) => {
+    const next = newId || undefined;
+    if (next !== wardId.value) {
+      wardId.value = next;
+      load();
+    }
+  }
+);
+
+watch(wardId, (val) => {
+  const normalized = val || null;
+  if (normalized !== wardStore.selectedWardId) {
+    wardStore.setWard(normalized);
+  }
+});
 
 const load = async () => {
   loading.value = true;

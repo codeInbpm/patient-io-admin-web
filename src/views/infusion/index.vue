@@ -48,6 +48,9 @@
           <el-button type="success" :icon="Plus" @click="openAddDialog">
             登记新补液
           </el-button>
+          <el-button v-perm="'export:record'" :icon="Download" @click="handleExportInfusions">
+            导出补液记录
+          </el-button>
           <el-button :icon="Refresh" @click="fetchData">刷新</el-button>
         </div>
       </div>
@@ -122,13 +125,28 @@
                   preview-teleported
                 />
               </div>
+              <!-- F13 补液巡视摘要条 -->
+              <div class="patrol-bar" :class="{ 'patrol-due': item.needPatrol }">
+                <span v-if="item.needPatrol" class="patrol-warn">待巡视（已逾 {{ item.minutesSinceLastPatrol }} 分）</span>
+                <span v-else-if="item.patrolCount > 0">
+                  已巡视 {{ item.patrolCount }} 次 · {{ item.minutesSinceLastPatrol || 0 }} 分前
+                  <el-tag v-if="item.lastPatrolStatus === 'ABNORMAL'" type="danger" size="small" effect="plain" style="margin-left: 4px;">异常</el-tag>
+                </span>
+                <span v-else class="patrol-muted">尚未巡视</span>
+                <el-button link type="primary" size="small" @click="openPatrolHistory(item)">轨迹</el-button>
+              </div>
             </div>
 
             <div class="card-footer">
               <span class="nurse-name">经办: {{ item.nurseName }}</span>
-              <el-button type="danger" size="small" @click="openEndDialog(item)">
-                拔针结束
-              </el-button>
+              <div style="display: flex; gap: 6px;">
+                <el-button type="primary" plain size="small" @click="openPatrolDialog(item)">
+                  巡视打卡
+                </el-button>
+                <el-button type="danger" size="small" @click="openEndDialog(item)">
+                  拔针结束
+                </el-button>
+              </div>
             </div>
           </div>
         </el-col>
@@ -149,6 +167,12 @@
               style="width: 150px;"
             />
             <span class="table-total">共 {{ total }} 条记录</span>
+            <TableToolbar
+              :columns="infusionColumns"
+              v-model:density="tableDensity"
+              v-model:visible-cols="visibleCols"
+              @reset="resetCols"
+            />
           </div>
         </div>
       </template>
@@ -348,33 +372,34 @@
 
       <el-table
         :data="tableData"
+        :size="tableDensity"
         v-loading="loading"
         stripe
         style="width: 100%"
         empty-text="没有符合条件的补液记录，试试重置筛选"
       >
-        <el-table-column prop="bedNo" label="床号" width="90" align="center">
+        <el-table-column prop="bedNo" label="床号" width="90" align="center" fixed="left">
           <template #default="{ row }">
             <el-tag effect="plain" type="info" style="font-weight: bold;">{{ row.bedNo }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column prop="patientName" label="患者姓名" width="120" />
-        <el-table-column prop="capacity" label="计划容量" width="110" align="right">
+        <el-table-column prop="patientName" label="患者姓名" width="120" fixed="left" />
+        <el-table-column v-if="isColVisible('capacity')" prop="capacity" label="计划容量" width="110" align="right">
           <template #default="{ row }">
             <span style="font-weight: bold; color: #1677ff;">{{ row.capacity }} ml</span>
           </template>
         </el-table-column>
-        <el-table-column prop="actualIntakeAmount" label="实际滴入" width="110" align="right">
+        <el-table-column v-if="isColVisible('actualIntakeAmount')" prop="actualIntakeAmount" label="实际滴入" width="110" align="right">
           <template #default="{ row }">
             <span>{{ row.actualIntakeAmount != null ? `${row.actualIntakeAmount} ml` : '-' }}</span>
           </template>
         </el-table-column>
-        <el-table-column prop="usageType" label="用法" width="100">
+        <el-table-column v-if="isColVisible('usageType')" prop="usageType" label="用法" width="100">
           <template #default="{ row }">
             <el-tag size="small">{{ dictLabel('infusion_usage', row.usageType, row.usageType) }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="药品" min-width="220">
+        <el-table-column v-if="isColVisible('drugs')" label="药品" min-width="220">
           <template #default="{ row }">
             <div v-if="row.drugs && row.drugs.length" class="drug-cells">
               <el-tag
@@ -420,15 +445,18 @@
             <span v-else style="color: #999;">无</span>
           </template>
         </el-table-column>
-        <el-table-column prop="nurseName" label="经办护士" width="110" />
-        <el-table-column prop="endNurseName" label="拔针护士" width="110">
+        <el-table-column v-if="isColVisible('nurseName')" prop="nurseName" label="经办护士" width="110" />
+        <el-table-column v-if="isColVisible('endNurseName')" prop="endNurseName" label="拔针护士" width="110">
           <template #default="{ row }">
             <span>{{ row.endNurseName || '-' }}</span>
           </template>
         </el-table-column>
-        <el-table-column prop="remark" label="备注" min-width="150" show-overflow-tooltip />
-        <el-table-column label="操作" width="110" fixed="right" align="center">
+        <el-table-column v-if="isColVisible('remark')" prop="remark" label="备注" min-width="150" show-overflow-tooltip />
+        <el-table-column label="操作" width="145" fixed="right" align="center">
           <template #default="{ row }">
+            <el-button type="primary" size="small" link @click="openPatrolHistory(row)">
+              巡视({{ row.patrolCount || 0 }})
+            </el-button>
             <el-button
               v-if="row.status === 'INFUSING'"
               type="danger"
@@ -436,9 +464,8 @@
               link
               @click="openEndDialog(row)"
             >
-              拔针确认
+              拔针
             </el-button>
-            <span v-else style="color: #67c23a; font-size: 13px;">已归档</span>
           </template>
         </el-table-column>
       </el-table>
@@ -448,7 +475,7 @@
         <el-pagination
           v-model:current-page="currentPage"
           v-model:page-size="pageSize"
-          :page-sizes="[10, 20, 50]"
+          :page-sizes="[10, 20, 50, 100]"
           layout="total, sizes, prev, pager, next, jumper"
           :total="total"
           @size-change="fetchTableData"
@@ -654,6 +681,90 @@
         <el-button type="danger" :loading="ending" @click="submitEnd">确认拔针</el-button>
       </template>
     </el-dialog>
+
+    <!-- F13 补液巡视打卡弹窗 -->
+    <el-dialog v-model="patrolDialogVisible" title="补液巡视打卡" width="460px">
+      <el-form :model="patrolForm" label-width="96px" v-if="currentPatrolItem">
+        <el-form-item label="当前病患">
+          <strong>{{ currentPatrolItem.bedNo }} · {{ currentPatrolItem.patientName }}</strong>
+          <span style="margin-left: 8px; color: #64748b;">({{ currentPatrolItem.capacity }} ml)</span>
+        </el-form-item>
+        <el-form-item label="当前滴速">
+          <el-input-number v-model="patrolForm.dripRate" :min="0" :max="200" :step="5" placeholder="滴/分" />
+          <span style="margin-left: 8px; color: #64748b;">滴/分</span>
+          <el-tag
+            v-if="patrolForm.dripRate && (patrolForm.dripRate < 15 || patrolForm.dripRate > 100)"
+            type="danger"
+            size="small"
+            style="margin-left: 8px;"
+          >
+            滴速异常
+          </el-tag>
+        </el-form-item>
+        <el-form-item label="估算剩余量">
+          <el-input-number v-model="patrolForm.remainingMl" :min="0" :max="2000" :step="20" placeholder="ml" />
+          <span style="margin-left: 8px; color: #64748b;">ml</span>
+        </el-form-item>
+        <el-form-item label="巡视状态">
+          <el-radio-group v-model="patrolForm.status">
+            <el-radio label="NORMAL">正常通畅</el-radio>
+            <el-radio label="ABNORMAL">发现异常</el-radio>
+          </el-radio-group>
+        </el-form-item>
+        <el-form-item label="异常情况" v-if="patrolForm.status === 'ABNORMAL'">
+          <el-checkbox-group v-model="patrolAbnormalTags">
+            <el-checkbox label="滴速过快/过慢" />
+            <el-checkbox label="穿刺点红肿/外渗" />
+            <el-checkbox label="管路受压/回血" />
+            <el-checkbox label="液体将尽" />
+          </el-checkbox-group>
+        </el-form-item>
+        <el-form-item label="巡视备注">
+          <el-input v-model="patrolForm.remark" type="textarea" :rows="2" placeholder="可选，记录处置措施或患者主诉" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="patrolDialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="patrolSubmitting" @click="submitPatrol">确认打卡</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- F13 巡视轨迹抽屉 -->
+    <el-drawer v-model="patrolDrawerVisible" title="补液巡视轨迹" size="420px">
+      <div v-if="currentPatrolItem" style="margin-bottom: 14px; padding: 10px 12px; background: #f8fafc; border-radius: 8px;">
+        <strong>{{ currentPatrolItem.bedNo }} · {{ currentPatrolItem.patientName }}</strong>
+        <div style="font-size: 12px; color: #64748b; margin-top: 4px;">
+          计划容量 {{ currentPatrolItem.capacity }} ml · 开始 {{ currentPatrolItem.startTime }}
+        </div>
+      </div>
+      <div v-loading="patrolLoading">
+        <el-timeline v-if="patrolLogs.length">
+          <el-timeline-item
+            v-for="p in patrolLogs"
+            :key="p.id"
+            :type="p.status === 'ABNORMAL' ? 'danger' : 'success'"
+            :timestamp="p.patrolTime"
+            placement="top"
+          >
+            <div class="patrol-log-card">
+              <div class="patrol-log-head">
+                <el-tag :type="p.status === 'ABNORMAL' ? 'danger' : 'success'" size="small">
+                  {{ p.status === 'ABNORMAL' ? '异常' : '正常' }}
+                </el-tag>
+                <span class="patrol-log-nurse">{{ p.nurseName || '当班护士' }}</span>
+              </div>
+              <div class="patrol-log-metrics">
+                <span v-if="p.dripRate != null">滴速：<strong>{{ p.dripRate }}</strong> 滴/分</span>
+                <span v-if="p.remainingMl != null">剩余：<strong>{{ p.remainingMl }}</strong> ml</span>
+              </div>
+              <div v-if="p.abnormalReason" class="patrol-log-abn">异常：{{ p.abnormalReason }}</div>
+              <div v-if="p.remark" class="patrol-log-remark">备注：{{ p.remark }}</div>
+            </div>
+          </el-timeline-item>
+        </el-timeline>
+        <el-empty v-else description="暂无巡视打卡记录" :image-size="72" />
+      </div>
+    </el-drawer>
   </div>
 </template>
 
@@ -661,9 +772,10 @@
 import { ref, reactive, computed, watch, onMounted, onBeforeUnmount } from 'vue';
 import { ElMessage } from 'element-plus';
 import { useRoute } from 'vue-router';
-import { Search, Plus, Refresh, RefreshLeft, ArrowDown } from '@element-plus/icons-vue';
+import { Search, Plus, Refresh, RefreshLeft, ArrowDown, Download } from '@element-plus/icons-vue';
 import request from '../../utils/request';
 import { currentUserId } from '../../utils/auth';
+import { exportToCsvExcel, todayStamp } from '../../utils/export';
 import {
   ensureNotificationPermission,
   notify,
@@ -673,11 +785,26 @@ import {
   unlockAudio
 } from '../../utils/reminder';
 import { useDict } from '../../utils/dict';
+import { useWardStore } from '../../store/ward';
+import { useTablePrefs, type TableColumnDef } from '../../utils/tablePrefs';
+import TableToolbar from '../../components/TableToolbar.vue';
+
+const infusionColumns: TableColumnDef[] = [
+  { key: 'capacity', label: '计划容量' },
+  { key: 'actualIntakeAmount', label: '实际滴入' },
+  { key: 'usageType', label: '用法' },
+  { key: 'drugs', label: '药品' },
+  { key: 'nurseName', label: '经办护士' },
+  { key: 'endNurseName', label: '拔针护士' },
+  { key: 'remark', label: '备注' }
+];
+const { density: tableDensity, visibleCols, isColVisible, resetCols } = useTablePrefs('infusion_list', infusionColumns);
 
 const { options: dictOptions, label: dictLabel } = useDict('infusion_usage');
 const route = useRoute();
+const wardStore = useWardStore();
 
-const currentWardId = ref<number>(36);
+const currentWardId = ref<number>(0);
 const wardList = ref<any[]>([]);
 const patientList = ref<any[]>([]);
 const allPatientList = ref<any[]>([]);
@@ -1079,15 +1206,149 @@ const resetFilters = () => {
   applyFiltersImmediate();
 };
 
+/* ---------------- F13 补液巡视打卡与轨迹 ---------------- */
+const patrolDialogVisible = ref(false);
+const patrolDrawerVisible = ref(false);
+const patrolSubmitting = ref(false);
+const patrolLoading = ref(false);
+const currentPatrolItem = ref<any>(null);
+const patrolLogs = ref<any[]>([]);
+const patrolAbnormalTags = ref<string[]>([]);
+const patrolForm = reactive({
+  dripRate: 40 as number | undefined,
+  remainingMl: undefined as number | undefined,
+  status: 'NORMAL',
+  remark: ''
+});
+
+const openPatrolDialog = (item: any) => {
+  currentPatrolItem.value = item;
+  patrolForm.dripRate = 40;
+  patrolForm.remainingMl = undefined;
+  patrolForm.status = 'NORMAL';
+  patrolForm.remark = '';
+  patrolAbnormalTags.value = [];
+  patrolDialogVisible.value = true;
+};
+
+const submitPatrol = async () => {
+  if (!currentPatrolItem.value) return;
+  patrolSubmitting.value = true;
+  try {
+    await request.post(`/infusion/${currentPatrolItem.value.id}/patrol`, {
+      dripRate: patrolForm.dripRate,
+      remainingMl: patrolForm.remainingMl,
+      status: patrolForm.status,
+      abnormalReason: patrolForm.status === 'ABNORMAL' ? patrolAbnormalTags.value.join('、') : '',
+      remark: patrolForm.remark
+    });
+    ElMessage.success('补液巡视打卡成功');
+    patrolDialogVisible.value = false;
+    await fetchData();
+  } catch {
+    // 拦截器已提示
+  } finally {
+    patrolSubmitting.value = false;
+  }
+};
+
+const openPatrolHistory = async (item: any) => {
+  currentPatrolItem.value = item;
+  patrolDrawerVisible.value = true;
+  patrolLoading.value = true;
+  try {
+    const res: any = await request.get(`/infusion/${item.id}/patrols`);
+    patrolLogs.value = Array.isArray(res) ? res : [];
+  } catch {
+    patrolLogs.value = [];
+  } finally {
+    patrolLoading.value = false;
+  }
+};
+
+const handleExportInfusions = () => {
+  const list = tableData.value.length > 0 ? tableData.value : displayActiveList.value;
+  if (!list.length) {
+    ElMessage.warning('当前没有可导出的补液记录');
+    return;
+  }
+  const statusMap: Record<string, string> = {
+    INFUSING: '滴注中',
+    COMPLETED: '已结束',
+    INTERRUPTED: '已中断'
+  };
+  const headers = [
+    '床号',
+    '患者姓名',
+    '计划容量(ml)',
+    '实际滴入(ml)',
+    '用法',
+    '药品/液体',
+    '开始时间',
+    '预计拔针时间',
+    '实际结束时间',
+    '状态',
+    '经办护士',
+    '拔针护士',
+    '备注'
+  ];
+  const rows = list.map((r: any) => {
+    const drugText =
+      Array.isArray(r.drugs) && r.drugs.length
+        ? r.drugs.map((d: any) => `${d.name}${d.dose ? ` ${d.dose}${d.unit || ''}` : ''}`).join(' + ')
+        : r.remark || '';
+    return [
+      r.bedNo || '',
+      r.patientName || '',
+      r.capacity ?? '',
+      r.actualIntakeAmount ?? '',
+      dictLabel('infusion_usage', r.usageType, r.usageType || ''),
+      drugText,
+      r.startTime || '',
+      r.estimatedEndTime || '',
+      r.actualEndTime || '',
+      statusMap[r.status] || r.status || '',
+      r.nurseName || '',
+      r.endNurseName || '',
+      r.remark || ''
+    ];
+  });
+  const wardName =
+    wardList.value.find((w: any) => w.id === currentWardId.value)?.wardName || '当前病区';
+  exportToCsvExcel(`补液记录_${wardName}_${todayStamp()}.csv`, headers, rows);
+  ElMessage.success(`已导出 ${rows.length} 条补液记录`);
+};
+
 const fetchWards = async () => {
   try {
-    const res: any = await request.get('/wards/list');
-    wardList.value = res || [];
-    if (wardList.value.length > 0 && !currentWardId.value) {
-      currentWardId.value = wardList.value[0].id;
+    wardList.value = await wardStore.loadWards();
+    const qWard = Number(route.query.wardId || 0);
+    if (qWard && wardList.value.some((w: any) => w.id === qWard)) {
+      currentWardId.value = qWard;
+      wardStore.setWard(qWard);
+    } else if (wardList.value.length > 0) {
+      currentWardId.value = wardStore.effectiveWardId || wardList.value[0].id;
     }
   } catch (e) {}
 };
+
+watch(
+  () => wardStore.selectedWardId,
+  async (newId) => {
+    const next = newId || wardStore.effectiveWardId;
+    if (next && next !== currentWardId.value && wardList.value.some((w: any) => w.id === next)) {
+      currentWardId.value = next;
+      await Promise.all([fetchPatients(), fetchNurseOptions()]);
+      await fetchData();
+    }
+  }
+);
+
+watch(currentWardId, (wid) => {
+  if (wid && wid !== wardStore.selectedWardId) {
+    wardStore.setWard(wid);
+  }
+});
 
 const fetchPatients = async () => {
   if (!currentWardId.value) return;
@@ -1434,6 +1695,58 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
+.patrol-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 8px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  background: #f8fafc;
+  font-size: 12px;
+  color: #475569;
+}
+.patrol-bar.patrol-due {
+  background: #fff7ed;
+  border: 1px solid #fed7aa;
+}
+.patrol-warn {
+  color: #c2410c;
+  font-weight: 600;
+}
+.patrol-muted {
+  color: #94a3b8;
+}
+.patrol-log-card {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  padding: 8px 10px;
+  font-size: 12px;
+}
+.patrol-log-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 4px;
+}
+.patrol-log-nurse {
+  color: #334155;
+  font-weight: 600;
+}
+.patrol-log-metrics {
+  display: flex;
+  gap: 12px;
+  color: #475569;
+}
+.patrol-log-abn {
+  margin-top: 4px;
+  color: #dc2626;
+}
+.patrol-log-remark {
+  margin-top: 4px;
+  color: #64748b;
+}
 .urgent-banner {
   display: flex;
   align-items: center;
