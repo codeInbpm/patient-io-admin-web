@@ -5,33 +5,25 @@
       <span class="logo-text">夜婷护记后台管理系统</span>
     </div>
 
-    <!-- 超级管理员：租户切换视窗 -->
-    <div class="tenant-selector" v-if="userRole === 'SUPER_ADMIN'">
-      <span class="label">当前医院视窗：</span>
-      <el-select
-        v-model="activeHospital"
-        placeholder="全部医院总览"
-        clearable
-        @change="handleHospitalChange"
-        style="width: 260px"
+    <!-- 登录后仅展示当前所属租户，不可修改 -->
+    <div class="tenant-tag">
+      <el-icon class="tenant-icon"><OfficeBuilding /></el-icon>
+      <span class="label">当前租户：</span>
+      <el-tag
+        :type="currentHospitalId === '0' ? 'warning' : 'primary'"
+        size="large"
+        effect="dark"
+        class="tenant-name-tag"
       >
-        <el-option :value="0" label="全平台视图（聚合所有医院）" />
-        <el-option
-          v-for="item in tenantStore.hospitalList"
-          :key="item.id"
-          :label="item.hospitalName"
-          :value="item.id"
-        />
-      </el-select>
-    </div>
-
-    <!-- 护士长或医院管理员：展示当前所属医院及所在病区 -->
-    <div class="tenant-tag" v-else>
-      <span class="label">当前医院视窗：</span>
-      <el-tag type="primary" size="large" effect="dark" style="font-size: 14px; font-weight: 600;">
-        {{ currentHospitalName || '第一人民医院（示范本部）' }}
+        {{ displayTenantName }}
       </el-tag>
-      <el-tag v-if="currentWardName" type="success" size="large" effect="plain" style="margin-left: 8px; font-weight: 500;">
+      <el-tag
+        v-if="currentWardName"
+        type="success"
+        size="large"
+        effect="plain"
+        style="margin-left: 8px; font-weight: 500;"
+      >
         {{ currentWardName }}
       </el-tag>
     </div>
@@ -112,23 +104,26 @@
 <script setup lang="ts">
 import { ref, reactive, onMounted, onBeforeUnmount, computed } from 'vue';
 import { useRouter } from 'vue-router';
-import { Platform, SwitchButton, Key, Bell } from '@element-plus/icons-vue';
+import { Platform, SwitchButton, Key, Bell, OfficeBuilding } from '@element-plus/icons-vue';
 import { ElMessageBox, FormInstance } from 'element-plus';
 import request from '../utils/request';
-import { useTenantStore } from '../store/tenant';
 import { useNoticeStore } from '../store/notice';
 
 const router = useRouter();
-const tenantStore = useTenantStore();
 const notice = useNoticeStore();
 
 const userRole = ref(localStorage.getItem('admin_role') || '');
 const canChangePassword = localStorage.getItem('admin_user_type') === 'ADMIN';
 const realName = ref(localStorage.getItem('admin_real_name') || '管理员');
 const username = ref(localStorage.getItem('admin_username') || '');
+const currentHospitalId = ref(localStorage.getItem('admin_hospital_id') || '0');
 const currentHospitalName = ref(localStorage.getItem('admin_hospital_name') || '');
 const currentWardName = ref(localStorage.getItem('admin_ward_name') || '');
-const activeHospital = ref(tenantStore.currentHospitalId || 0);
+
+const displayTenantName = computed(() => {
+  if (currentHospitalName.value) return currentHospitalName.value;
+  return userRole.value === 'SUPER_ADMIN' ? '平台全网总览' : '未绑定租户';
+});
 
 const pwdDialogVisible = ref(false);
 const submitLoading = ref(false);
@@ -227,9 +222,6 @@ const userRoleText = computed(() => {
 let timer: number | undefined;
 
 onMounted(() => {
-  if (userRole.value === 'SUPER_ADMIN') {
-    tenantStore.fetchHospitalList();
-  }
   notice.refresh();
   timer = window.setInterval(() => notice.refresh(), 60000);
 });
@@ -240,10 +232,6 @@ onBeforeUnmount(() => {
 
 const goAlerts = () => {
   router.push('/alerts');
-};
-
-const handleHospitalChange = (val: number) => {
-  tenantStore.setHospitalId(val || 0);
 };
 
 const handleLogout = () => {
@@ -275,10 +263,24 @@ const handleLogout = () => {
   font-size: 16px;
   font-weight: 600;
 }
-.tenant-selector .label {
-  margin-right: 8px;
+.tenant-tag {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.tenant-icon {
+  font-size: 16px;
+  color: #60a5fa;
+}
+.tenant-tag .label {
   font-size: 14px;
-  color: #e4e7ed;
+  color: #cbd5e1;
+}
+.tenant-name-tag {
+  font-size: 14px;
+  font-weight: 600;
+  cursor: default;
+  user-select: text;
 }
 .header-right {
   display: flex;

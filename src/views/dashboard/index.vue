@@ -671,7 +671,7 @@ const currentShift = computed(() => {
 // 医院标题
 const hospitalTitle = computed(() => {
   if (userRole.value === 'SUPER_ADMIN') {
-    return activeHospitalId.value === '0' ? '全平台医院' : '指定医院';
+    return activeHospitalId.value === '0' ? '全平台医院' : (hospitalName.value || '指定医院');
   }
   return hospitalName.value || '本院工作台';
 });
