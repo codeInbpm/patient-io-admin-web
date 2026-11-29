@@ -24,8 +24,8 @@
             type="date"
             placeholder="选择交接日期"
             value-format="YYYY-MM-DD"
+            class="date-picker"
             @change="loadData"
-            style="width: 150px"
           />
 
           <el-tag :type="statusTagType" effect="dark">
@@ -1482,19 +1482,43 @@ onMounted(async () => {
   justify-content: space-between;
   align-items: center;
   flex-wrap: wrap;
-  gap: 12px;
+  gap: 12px 20px;
 }
 
 .left-tools {
   display: flex;
   align-items: center;
-  gap: 12px;
+  flex-wrap: wrap;
+  gap: 10px 12px;
+  min-width: 0;
+}
+
+/* 关键：所有筛选控件禁止被 flex 压缩，否则日期会被挤成几十像素、只露出半个年份 */
+.left-tools > * {
+  flex: 0 0 auto;
 }
 
 .page-title {
   font-size: 16px;
   font-weight: bold;
   color: #303133;
+  white-space: nowrap;
+}
+
+.ward-select {
+  width: 220px;
+}
+
+.date-picker {
+  width: 150px;
+}
+
+.right-buttons {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-left: auto;
 }
 
 .paper-table-wrapper {
