@@ -4,7 +4,7 @@
       <div>
         <h1>交班工作台</h1>
         <p class="sub">
-          PC 端只记录交班人、时间与班次；接班护士在小程序端核对、签名并确认接班，签名回传存档。
+          护士长做好排班即可；当班护士在小程序提交交班并指定接班人，接班护士手写签名后自动移交床位管辖权，PC 端用于监管留痕与 A4 打印归档。
         </p>
       </div>
       <div class="head-actions">
@@ -31,8 +31,10 @@
           <b>{{ record ? record.statusLabel : '尚未创建交班' }}</b>
           <span v-if="record">
             {{ record.wardName }} · {{ record.shiftDate }} · {{ record.shiftTypeLabel }}
-            <template v-if="record.submitByName"> · 提交人 {{ record.submitByName }}（{{ fmt(record.submitTime) }}）</template>
-            <template v-if="record.receiverName"> · 接班人 {{ record.receiverName }}（{{ fmt(record.receiveTime) }}）</template>
+            <template v-if="record.submitByName"> · 交班人 {{ record.submitByName }}（{{ fmt(record.submitTime) }}）</template>
+            <template v-if="record.targetReceiverNames"> · 指定接班 {{ record.targetReceiverNames }}</template>
+            <template v-if="record.receiverName"> · 实签接班 {{ record.receiverName }}（{{ fmt(record.receiveTime) }}）</template>
+            <template v-if="record.handoverBedCount"> · 已自动移交 {{ record.handoverBedCount }} 床</template>
           </span>
           <span v-else>填写下方内容并保存草稿，提交后即锁定</span>
         </div>
@@ -153,6 +155,9 @@
               <span class="sign-name">{{ record.receiverName || '接班护士' }} 已确认接班</span>
               <el-tag v-if="record.signatureUrl" type="success" size="small" effect="plain">电子签名已归档</el-tag>
               <el-tag v-else type="info" size="small" effect="plain">未采集签名</el-tag>
+              <el-tag v-if="record.handoverBedCount > 0" type="primary" size="small" effect="plain">
+                已自动移交 {{ record.handoverBedCount }} 床{{ record.handoverBedNos ? `（${record.handoverBedNos}）` : '' }}
+              </el-tag>
             </div>
             <div class="sign-img-box" v-if="record.signatureUrl">
               <img :src="record.signatureUrl" class="sign-img" alt="接班电子签名" />
@@ -568,11 +573,13 @@ const printA4 = () => {
     <div class="sign-col">
       <div class="sign-row"><span class="sign-label">交班人：</span><span>${escapeHtml(record.value?.submitByName || '________________')}</span></div>
       <div class="sign-row"><span class="sign-label">提交时间：</span><span>${escapeHtml(fmt(record.value?.submitTime))}</span></div>
+      <div class="sign-row"><span class="sign-label">指定接班：</span><span>${escapeHtml(record.value?.targetReceiverNames || '—')}</span></div>
     </div>
     <div class="sign-col">
       <div class="sign-row"><span class="sign-label">接班人：</span><span>${escapeHtml(record.value?.receiverName || '（待小程序确认）')}</span></div>
       <div class="sign-row"><span class="sign-label">电子签名：</span>${signImgHtml}</div>
       <div class="sign-row"><span class="sign-label">确认时间：</span><span>${escapeHtml(fmt(record.value?.receiveTime))}</span></div>
+      ${record.value?.handoverBedCount ? `<div class="sign-row"><span class="sign-label">移交床位：</span><span>共 ${record.value.handoverBedCount} 床（${escapeHtml(record.value.handoverBedNos || '')}）</span></div>` : ''}
     </div>
   </div>
   <div class="doc-foot">

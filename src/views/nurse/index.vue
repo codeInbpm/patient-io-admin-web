@@ -157,14 +157,17 @@
           </el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="管理操作" width="220" align="center">
+      <el-table-column label="管理操作" width="260" align="center">
         <template #default="{ row }">
           <el-button link type="primary" @click="handleEdit(row)">编辑</el-button>
           <el-button link :type="row.status === 1 ? 'warning' : 'success'" @click="handleToggleStatus(row)">
             {{ row.status === 1 ? '停用' : '启用' }}
           </el-button>
-          <el-button link type="danger" v-if="row.isBound" @click="handleUnbind(row)">
+          <el-button link type="warning" v-if="row.isBound" @click="handleUnbind(row)">
             解绑微信
+          </el-button>
+          <el-button link type="danger" v-if="row.role !== 'HEAD_NURSE'" @click="handleDelete(row)">
+            删除
           </el-button>
         </template>
       </el-table-column>
@@ -628,6 +631,21 @@ const handleUnbind = (row: any) => {
     ElMessage.success('解绑成功');
     fetchData();
   });
+};
+
+const handleDelete = (row: any) => {
+  const patientTip = row.assignedPatientCount > 0
+    ? `该人员当前负责 ${row.assignedPatientCount} 位病患，`
+    : '';
+  ElMessageBox.confirm(
+    `确定永久删除「${row.realName}」（工号：${row.jobNumber}）吗？${patientTip}删除后将同步清除其床位分配、排班与系统权限记录，且不可恢复。`,
+    '确认删除',
+    { type: 'warning', confirmButtonText: '确认删除', cancelButtonText: '取消' }
+  ).then(async () => {
+    await request.delete(`/nurses/${row.id}`);
+    ElMessage.success('删除成功');
+    fetchData();
+  }).catch(() => {});
 };
 
 onMounted(fetchData);
