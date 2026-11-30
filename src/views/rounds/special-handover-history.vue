@@ -82,7 +82,7 @@
     <!-- 列表数据卡片 -->
     <el-card class="table-card" shadow="never">
       <el-table
-        :data="filteredList"
+        :data="pagedList"
         v-loading="loading"
         border
         stripe
@@ -178,25 +178,40 @@
           </template>
         </el-table-column>
       </el-table>
+
+      <div style="display: flex; align-items: center; justify-content: space-between; margin-top: 14px;" v-if="filteredList.length > 0">
+        <span style="font-size: 12px; color: #64748b;">共 {{ filteredList.length }} 条记录</span>
+        <el-pagination
+          background
+          layout="sizes, prev, pager, next"
+          :total="filteredList.length"
+          :page-sizes="[20, 50, 100]"
+          v-model:page-size="pageSize"
+          v-model:current-page="currentPage"
+        />
+      </div>
     </el-card>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue';
+import { ref, computed, onMounted, watch } from 'vue';
 import { useRouter } from 'vue-router';
-import { ElMessage, ElMessageBox } from 'element-plus';
 import { Plus, Search, Refresh } from '@element-plus/icons-vue';
 import request from '../../utils/request';
+import { useWardStore } from '../../store/ward';
 
 const router = useRouter();
+const wardStore = useWardStore();
 
 const userRole = ref<string>(localStorage.getItem('admin_role') || 'HEAD_NURSE');
-const currentNurseName = ref<string>(localStorage.getItem('real_name') || '王芳护士');
-const currentWardId = ref<number>(36);
+const currentNurseName = ref<string>(localStorage.getItem('admin_real_name') || localStorage.getItem('real_name') || '');
+const currentWardId = ref<number>(0);
 const dateRange = ref<[string, string] | null>(null);
 const relationType = ref<string>('ALL'); // ALL, MY_HANDOVER, MY_SUCCESSOR
 const statusFilter = ref<string>('');
+const currentPage = ref(1);
+const pageSize = ref(20);
 
 const wardList = ref<any[]>([]);
 const rawList = ref<any[]>([]);
@@ -204,7 +219,7 @@ const loading = ref<boolean>(false);
 
 const getWardName = (wardId: number) => {
   const w = wardList.value.find(item => item.id === wardId);
-  return w ? w.wardName : '7#19B消化内科三病区';
+  return w ? w.wardName : `病区#${wardId || '-'}`;
 };
 
 const formatTime = (timeStr: string) => {
@@ -234,12 +249,37 @@ const filteredList = computed(() => {
   });
 });
 
+const pagedList = computed(() => {
+  const start = (currentPage.value - 1) * pageSize.value;
+  return filteredList.value.slice(start, start + pageSize.value);
+});
+
 const fetchWards = async () => {
   try {
-    const res: any = await request.get('/wards/list');
-    wardList.value = res || [];
+    wardList.value = await wardStore.loadWards();
+    if (wardList.value.length > 0) {
+      currentWardId.value = wardStore.effectiveWardId || wardList.value[0].id;
+    }
   } catch (e) {}
 };
+
+watch(
+  () => wardStore.selectedWardId,
+  (newId) => {
+    const next = newId || wardStore.effectiveWardId;
+    if (next && next !== currentWardId.value && wardList.value.some((w: any) => w.id === next)) {
+      currentWardId.value = next;
+      currentPage.value = 1;
+      handleSearch();
+    }
+  }
+);
+
+watch(currentWardId, (wid) => {
+  if (wid && wid !== wardStore.selectedWardId) {
+    wardStore.setWard(wid);
+  }
+});
 
 const handleSearch = async () => {
   loading.value = true;

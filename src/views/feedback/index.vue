@@ -306,7 +306,7 @@ import {
   Timer
 } from '@element-plus/icons-vue';
 import request from '../../utils/request';
-import { isHeadNurse } from '../../utils/auth';
+import { hasPerm } from '../../utils/auth';
 import { useNoticeStore } from '../../store/notice';
 import { useWardStore } from '../../store/ward';
 import { useRoute } from 'vue-router';
@@ -344,7 +344,7 @@ interface FeedbackItem {
 const route = useRoute();
 const notice = useNoticeStore();
 const wardStore = useWardStore();
-const canHandle = isHeadNurse();
+const canHandle = hasPerm('feedback:handle');
 
 const wards = ref<any[]>([]);
 const wardId = ref<number | undefined>(undefined);

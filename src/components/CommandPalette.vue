@@ -84,8 +84,9 @@ const inputRef = ref<HTMLInputElement | null>(null);
 const keyword = ref('');
 const activeUid = ref('');
 const patients = ref<any[]>([]);
-const patientsLoaded = ref(false);
+const patientsLoadedAt = ref(0);
 const loadingPatients = ref(false);
+const PATIENT_CACHE_TTL_MS = 60 * 1000;
 
 interface NavEntry {
   path: string;
@@ -130,12 +131,13 @@ interface PaletteItem {
 const allowedNavs = computed(() => NAV_ENTRIES.filter((n) => hasPerm(n.perm)));
 
 const loadPatientsIfNeeded = async () => {
-  if (!hasPerm('patient:view') || patientsLoaded.value || loadingPatients.value) return;
+  if (!hasPerm('patient:view') || loadingPatients.value) return;
+  if (Date.now() - patientsLoadedAt.value < PATIENT_CACHE_TTL_MS && patients.value.length > 0) return;
   loadingPatients.value = true;
   try {
     const res: any = await request.get('/patients/list');
     patients.value = Array.isArray(res) ? res : res?.records || [];
-    patientsLoaded.value = true;
+    patientsLoadedAt.value = Date.now();
   } catch {
     patients.value = [];
   } finally {

@@ -168,7 +168,7 @@
 
     <!-- 2. 传统数据表格视图 (Table View) -->
     <div v-else class="table-view-wrapper">
-      <el-table :data="filteredBedList" border stripe class="table">
+      <el-table :data="pagedBedList" border stripe class="table">
         <el-table-column prop="bedId" label="床位ID" width="80" align="center" />
         <el-table-column prop="roomNo" label="所属房间" width="130" align="center">
           <template #default="{ row }">
@@ -212,13 +212,25 @@
             <span v-else class="text-gray">-</span>
           </template>
         </el-table-column>
-        <el-table-column label="管理操作" width="140" align="center">
+        <el-table-column label="管理操作" width="140" align="center" fixed="right">
           <template #default="{ row }">
             <el-button link type="primary" @click="handleEditBed(row)">编辑</el-button>
             <el-button link type="danger" v-if="row.status === 0" @click="handleDeleteBed(row)">删除</el-button>
           </template>
         </el-table-column>
       </el-table>
+
+      <div style="display: flex; align-items: center; justify-content: space-between; margin-top: 14px;" v-if="filteredBedList.length > 0">
+        <span style="font-size: 12px; color: #64748b;">共 {{ filteredBedList.length }} 张床位</span>
+        <el-pagination
+          background
+          layout="sizes, prev, pager, next"
+          :total="filteredBedList.length"
+          :page-sizes="[20, 50, 100]"
+          v-model:page-size="bedPageSize"
+          v-model:current-page="bedCurrentPage"
+        />
+      </div>
     </div>
 
     <!-- 批量铺设房间床位对话框 -->
@@ -286,8 +298,12 @@ import { useRouter, useRoute } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import request from '../../utils/request';
 import { useDict } from '../../utils/dict';
+import { useWardStore } from '../../store/ward';
 
 const { label: dictLabel } = useDict('nursing_level');
+const wardStore = useWardStore();
+const bedCurrentPage = ref(1);
+const bedPageSize = ref(20);
 
 const router = useRouter();
 const route = useRoute();
@@ -378,8 +394,13 @@ const groupedRooms = computed(() => {
 
 const formatNursingLevel = (lvl: string) => dictLabel('nursing_level', lvl, '在院');
 
+const pagedBedList = computed(() => {
+  const start = (bedCurrentPage.value - 1) * bedPageSize.value;
+  return filteredBedList.value.slice(start, start + bedPageSize.value);
+});
+
 const fetchWards = async () => {
-  const res = (await request.get('/wards/list')) as any;
+  const res = await wardStore.loadWards();
   wardList.value = res;
   if (route.query.status !== undefined && route.query.status !== '') {
     filterStatus.value = Number(route.query.status);
@@ -389,24 +410,27 @@ const fetchWards = async () => {
       const qWard = res.find((w: any) => w.id === Number(route.query.wardId));
       if (qWard) {
         selectedWardId.value = qWard.id;
+        wardStore.setWard(qWard.id);
         fetchVisualBeds();
         return;
       }
     }
-    // 优先默认展示护士所在的病区（满足图3需求）
-    const nurseWardId = Number(localStorage.getItem('admin_ward_id'));
-    const cachedWardId = Number(sessionStorage.getItem('admin_selected_ward_id'));
-    let targetWard = null;
-    if (nurseWardId) {
-      targetWard = res.find((w: any) => w.id === nurseWardId);
-    }
-    if (!targetWard && cachedWardId) {
-      targetWard = res.find((w: any) => w.id === cachedWardId);
-    }
-    selectedWardId.value = targetWard ? targetWard.id : res[0].id;
+    selectedWardId.value = wardStore.effectiveWardId || res[0].id;
     fetchVisualBeds();
   }
 };
+
+watch(
+  () => wardStore.selectedWardId,
+  (newId) => {
+    const next = newId || wardStore.effectiveWardId;
+    if (next && next !== selectedWardId.value && wardList.value.some((w: any) => w.id === next)) {
+      selectedWardId.value = next;
+      bedCurrentPage.value = 1;
+      fetchVisualBeds();
+    }
+  }
+);
 
 watch(() => route.query, () => {
   if (route.query.status !== undefined && route.query.status !== '') {
@@ -419,7 +443,8 @@ watch(() => route.query, () => {
 }, { deep: true });
 
 const onWardChange = (val: number) => {
-  sessionStorage.setItem('admin_selected_ward_id', String(val));
+  wardStore.setWard(val);
+  bedCurrentPage.value = 1;
   fetchVisualBeds();
 };
 

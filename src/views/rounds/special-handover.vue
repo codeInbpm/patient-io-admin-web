@@ -74,7 +74,7 @@
 
           <!-- 护士长核签归档按钮 -->
           <el-button
-            v-if="recordData.status === 'SUBMITTED' && userRole === 'HEAD_NURSE'"
+            v-if="recordData.status === 'SUBMITTED' && canSignArchive"
             type="danger"
             @click="handleSign"
           >
@@ -731,12 +731,14 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, computed, onMounted } from 'vue';
+import { ref, reactive, computed, onMounted, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { Refresh, DocumentCopy, Printer, Plus, Close, Notebook } from '@element-plus/icons-vue';
 import request from '../../utils/request';
 import { useDict } from '../../utils/dict';
+import { hasPerm } from '../../utils/auth';
+import { useWardStore } from '../../store/ward';
 
 // 血糖时点、常用泻药走数据字典；维持液药品直接联想补液药品字典
 const { options: dictOptions } = useDict('blood_sugar_type', 'laxative_drug');
@@ -768,10 +770,11 @@ const queryDrugNameSuggestions = async (keyword: string, cb: (arg: any[]) => voi
 
 const route = useRoute();
 const router = useRouter();
+const wardStore = useWardStore();
+const canSignArchive = hasPerm('handover:confirm');
 
-const userRole = ref<string>(localStorage.getItem('admin_role') || 'HEAD_NURSE');
-const currentNurseRealName = ref<string>(localStorage.getItem('real_name') || '王芳护士');
-const currentWardId = ref<number>(36);
+const currentNurseRealName = ref<string>(localStorage.getItem('admin_real_name') || localStorage.getItem('real_name') || '');
+const currentWardId = ref<number>(0);
 const currentDate = ref<string>(new Date().toISOString().substring(0, 10));
 const wardList = ref<any[]>([]);
 const patientList = ref<any[]>([]);
@@ -978,12 +981,37 @@ const confirmAddRecord = () => {
 
 const fetchWards = async () => {
   try {
-    const res: any = await request.get('/wards/list');
-    wardList.value = res || [];
+    wardList.value = await wardStore.loadWards();
+    const qWard = Number(route.query.wardId || 0);
+    if (qWard && wardList.value.some((w: any) => w.id === qWard)) {
+      currentWardId.value = qWard;
+      wardStore.setWard(qWard);
+    } else if (wardList.value.length > 0) {
+      currentWardId.value = wardStore.effectiveWardId || wardList.value[0].id;
+    }
   } catch (e) {}
 };
 
+watch(
+  () => wardStore.selectedWardId,
+  async (newId) => {
+    const next = newId || wardStore.effectiveWardId;
+    if (next && next !== currentWardId.value && wardList.value.some((w: any) => w.id === next)) {
+      currentWardId.value = next;
+      await Promise.all([fetchPatients(), fetchNurses()]);
+      await loadData();
+    }
+  }
+);
+
+watch(currentWardId, (wid) => {
+  if (wid && wid !== wardStore.selectedWardId) {
+    wardStore.setWard(wid);
+  }
+});
+
 const fetchPatients = async () => {
+  if (!currentWardId.value) return;
   try {
     const res: any = await request.get(`/patients/list?wardId=${currentWardId.value}`);
     patientList.value = (res || []).filter((p: any) => p.status === 1);
@@ -992,7 +1020,8 @@ const fetchPatients = async () => {
 
 const fetchNurses = async () => {
   try {
-    const res: any = await request.get('/nurses/manage-list');
+    const url = currentWardId.value ? `/nurses/options?wardId=${currentWardId.value}` : '/nurses/options';
+    const res: any = await request.get(url);
     nurseList.value = (res || []).filter((n: any) => n.status === 1);
   } catch (e) {}
 };

@@ -10,12 +10,17 @@
     </div>
 
     <!-- 1. 顶部：在岗护士工作量负荷看板卡片 -->
-    <div class="nurse-stat-row" v-if="activeNurseList.length > 0">
-      <div class="stat-badge-title">
-        在岗责任护士管床负荷统计
-        <span class="load-threshold-tip">（建议上限 {{ MAX_NURSE_LOAD }} 人/班，超限将触发二次确认）</span>
+    <div class="nurse-stat-row">
+      <div class="stat-badge-title" style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px;">
+        <div>
+          在岗责任护士管床负荷统计（{{ includeCrossWardNurses ? '全院在岗' : '本病区在岗' }} {{ activeNurseList.length }} 人）
+          <span class="load-threshold-tip">建议上限 {{ MAX_NURSE_LOAD }} 人/班，超限将触发二次确认</span>
+        </div>
+        <el-checkbox v-model="includeCrossWardNurses" size="small" @change="fetchNurses">
+          包含跨病区支援护士
+        </el-checkbox>
       </div>
-      <div class="nurse-cards">
+      <div class="nurse-cards" v-if="activeNurseList.length > 0">
         <el-card
           v-for="nurse in activeNurseList"
           :key="nurse.id"
@@ -276,6 +281,7 @@ const tableRef = ref<any>(null);
 const selectedRows = ref<any[]>([]);
 const batchNurseId = ref<number | undefined>(undefined);
 const batchSubmitting = ref(false);
+const includeCrossWardNurses = ref(false);
 
 const wardList = ref<any[]>([]);
 const selectedWardId = ref<number | null>(null);
@@ -380,8 +386,15 @@ watch(selectedWardId, (wid) => {
 });
 
 const fetchNurses = async () => {
-  const res = (await request.get('/nurses/manage-list')) as any;
-  activeNurseList.value = res.filter((n: any) => n.status === 1);
+  if (includeCrossWardNurses.value || !selectedWardId.value) {
+    const res = (await request.get('/nurses/manage-list')) as any;
+    activeNurseList.value = (Array.isArray(res) ? res : []).filter((n: any) => n.status === 1);
+  } else {
+    const res = (await request.get('/nurses/options', {
+      params: { wardId: selectedWardId.value }
+    })) as any;
+    activeNurseList.value = (Array.isArray(res) ? res : []).filter((n: any) => n.status === undefined || n.status === 1);
+  }
 };
 
 // 获取床位病患分配全量数据（使用 visual-matrix 保证床位+病患+护士一体化返回）

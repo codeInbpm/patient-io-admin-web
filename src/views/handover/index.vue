@@ -211,14 +211,14 @@ import { useRoute, useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { Edit, Finished, CircleCheck, Warning } from '@element-plus/icons-vue';
 import request from '../../utils/request';
-import { isHeadNurse } from '../../utils/auth';
+import { hasPerm } from '../../utils/auth';
 import { useWardStore } from '../../store/ward';
 import BedHandoverSheet from '../../components/BedHandoverSheet.vue';
 
 const route = useRoute();
 const router = useRouter();
 const wardStore = useWardStore();
-const canEdit = isHeadNurse();
+const canEdit = hasPerm('handover:submit');
 
 const today = () => {
   const d = new Date();
