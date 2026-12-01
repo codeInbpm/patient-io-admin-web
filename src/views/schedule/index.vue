@@ -41,9 +41,18 @@
         <el-button v-perm="'assignment:manage'" type="primary" @click="openSwapDialog">
           换班 / 顶班
         </el-button>
-        <el-button v-perm="'assignment:manage'" type="success" plain @click="handleSyncBeds">
-          同步今日排班到床位
-        </el-button>
+        <el-dropdown v-perm="'assignment:manage'" trigger="click" @command="handleSyncBedsWithMode">
+          <el-button type="success" plain>
+            同步排班到床位 ▾
+          </el-button>
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item command="DAY">☀️ 白班 4 组分床（07:30-17:00，不含主班/护士长）</el-dropdown-item>
+              <el-dropdown-item command="EVENING">🌆 傍晚全区接管（17:00-19:30，日七主 + 两头辅）</el-dropdown-item>
+              <el-dropdown-item command="NIGHT">🌙 夜班全区值守（19:30-07:30，夜班主 + 两头辅）</el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
         <el-button v-perm="'assignment:manage'" plain @click="handleCopyPrevWeek">
           复制上周排班
         </el-button>
@@ -85,37 +94,72 @@
       </div>
     </div>
 
-    <!-- 今日值守 & 此时在岗看板：一眼看清「现在是谁在岗」「今天是谁当班」，无需对照日历找 -->
+    <!-- S3: 真实临床分层值守看板（区分统筹/管床/主接班/辅助，支持时段预演自查） -->
     <div class="on-duty-board" v-if="todayInView">
       <div class="duty-panel now-panel">
         <div class="duty-panel-head">
           <div class="dp-title-row">
             <span class="live-dot"></span>
-            <span class="dp-title">此时正在岗</span>
-            <el-tag size="small" type="success" effect="dark">{{ nowTimeLabel }}</el-tag>
-            <span class="dp-count">共 {{ onDutyNowList.length }} 人</span>
+            <span class="dp-title">{{ previewSlot === 'NOW' ? '此时在岗' : previewLabel }}</span>
+            <el-tag size="small" type="success" effect="dark">{{ activeTimeLabel }}</el-tag>
+            <el-tag v-if="currentLeader" size="small" type="warning" effect="dark">
+              👑 当前负责人：{{ currentLeader.realName }}（{{ currentLeader.title }}）
+            </el-tag>
           </div>
-          <span class="dp-sub">按班次时段实时匹配当前在岗人员</span>
-        </div>
-        <div class="duty-chips" v-if="onDutyNowList.length > 0">
-          <div
-            v-for="item in onDutyNowList"
-            :key="item.nurseId + '-' + item.shiftCode"
-            class="duty-nurse-chip now"
-          >
-            <span class="dn-name">{{ item.realName }}</span>
-            <span v-if="item.isLeader" class="mark-star" title="当班负责人">★</span>
-            <span class="dn-shift" :style="{ background: item.color || '#10b981' }">{{ item.shiftLabel }}</span>
-            <span class="dn-bed" v-if="item.bedDesc">{{ item.bedDesc }}</span>
+          <div class="slot-switcher">
+            <button
+              v-for="s in PREVIEW_SLOTS"
+              :key="s.key"
+              type="button"
+              :class="['slot-btn', previewSlot === s.key ? 'active' : '']"
+              @click="previewSlot = s.key"
+            >
+              {{ s.label }}
+            </button>
           </div>
         </div>
-        <div class="duty-empty" v-else>当前时段暂无匹配在岗排班（可能尚未排班或处于换班空隙）</div>
+
+        <!-- 1. 统筹/医嘱（不管床） -->
+        <div class="layer-row" v-if="onDutyCoordList.length > 0">
+          <span class="layer-tag coord">统筹 / 医嘱（不管床）</span>
+          <div class="duty-chips">
+            <div v-for="item in onDutyCoordList" :key="item.nurseId" class="duty-nurse-chip coord">
+              <span class="dn-name">{{ item.realName }}</span>
+              <span class="dn-shift" style="background: #64748b;">{{ item.roleLabel }}</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- 2. 一线管床（治疗 / 护理 / 医嘱执行） -->
+        <div class="layer-row">
+          <span class="layer-tag bedside">{{ bedsideLayerTitle }}</span>
+          <div class="duty-chips" v-if="onDutyBedsideList.length > 0">
+            <div
+              v-for="item in onDutyBedsideList"
+              :key="item.nurseId + '-' + item.shiftCode"
+              :class="['duty-nurse-chip', item.isPrimary ? 'primary-duty' : 'aux-duty']"
+            >
+              <span class="dn-name">{{ item.realName }}</span>
+              <span v-if="item.isLeader" class="mark-star" title="当班负责人">★</span>
+              <span class="dn-shift" :style="{ background: item.color || '#10b981' }">{{ item.shiftLabel }}</span>
+              <span v-if="item.dutyTag" class="dn-role-pill">{{ item.dutyTag }}</span>
+              <span class="dn-bed" v-if="item.bedDesc">{{ item.bedDesc }}</span>
+            </div>
+          </div>
+          <span class="duty-empty" v-else>该时段暂无匹配一线在岗护士</span>
+        </div>
+
+        <!-- 3. 交接链条说明 -->
+        <div class="handover-chain">
+          <span class="hc-label">🔄 今日交接链路：</span>
+          <span class="hc-text">{{ handoverChainText }}</span>
+        </div>
       </div>
 
       <div class="duty-panel today-panel">
         <div class="duty-panel-head">
           <div class="dp-title-row">
-            <span class="dp-title">📅 今日当班总览</span>
+            <span class="dp-title">📅 今日全天排班总览</span>
             <el-tag size="small" type="primary" effect="plain">{{ todayDayObj?.shortDate }} {{ todayDayObj?.weekLabel }}</el-tag>
             <span class="dp-count">出勤 {{ todayWorkTotal }} 人</span>
           </div>
@@ -501,13 +545,33 @@ const rows = ref<any[]>([]);
 
 const workShifts = computed(() => shifts.value.filter(s => s.isWorkShift));
 
-// ===== 今日当班 & 此时正在岗实时计算 =====
+// ===== S3: 真实临床分层在岗计算 + 时段预演 =====
 const nowTick = ref(Date.now());
 let clockTimer: number | undefined;
 
-const nowTimeLabel = computed(() => {
+const PREVIEW_SLOTS = [
+  { key: 'NOW', label: '此时', title: '此时在岗', minutes: -1 },
+  { key: 'NOON', label: '午休12:00', title: '午休时段在岗', minutes: 12 * 60 },
+  { key: 'EVE', label: '傍晚18:00', title: '傍晚时段在岗', minutes: 18 * 60 },
+  { key: 'NIGHT', label: '夜间21:00', title: '夜间时段在岗', minutes: 21 * 60 }
+];
+const previewSlot = ref('NOW');
+
+const activeMinutes = computed(() => {
+  const hit = PREVIEW_SLOTS.find(s => s.key === previewSlot.value);
+  if (hit && hit.minutes >= 0) return hit.minutes;
   const d = new Date(nowTick.value);
-  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  return d.getHours() * 60 + d.getMinutes();
+});
+
+const activeTimeLabel = computed(() => {
+  const m = activeMinutes.value;
+  return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+});
+
+const previewLabel = computed(() => {
+  const hit = PREVIEW_SLOTS.find(s => s.key === previewSlot.value);
+  return hit ? hit.title : '此时在岗';
 });
 
 const todayDayObj = computed(() => days.value.find(d => d.isToday) || null);
@@ -532,10 +596,45 @@ const isWorkCell = (cell: any): boolean => {
 };
 
 /**
- * 解析班次时段文本（如 "08:00-16:30"、"22:30-07:30"、"16:30-22:30 / 05:30-07:30"）
- * 判断当前分钟数是否落在该班次工作时间内
+ * 严格按医院真实 6 个班次时段 + 9-17 备注判断是否在岗：
+ * - 备注含 9-17：09:00-17:00 连班无午休
+ * - 日七(DAY_7)：07:30-19:30
+ * - 夜班(NIGHT)：19:30-次日07:30
+ * - 日班(DAY)：07:30-11:30、13:30-17:00（11:30-13:30 午休）
+ * - 两头班(SPLIT)：16:30-22:30、次日05:30-07:30
+ * - 早班(MORNING)：07:30-15:30
+ * - 十一七(ELEVEN_7)：11:30-19:30
  */
 const isShiftActiveAt = (cell: any, nowMinutes: number, fromYesterday = false): boolean => {
+  const remark = String(cell.remark || '');
+  if (!fromYesterday && /9\s*[-~至]\s*17/.test(remark)) {
+    return nowMinutes >= 9 * 60 && nowMinutes < 17 * 60;
+  }
+  const code = String(cell.shiftCode || '').toUpperCase();
+  if (code === 'DAY_7') {
+    return !fromYesterday && nowMinutes >= 7 * 60 + 30 && nowMinutes < 19 * 60 + 30;
+  }
+  if (code === 'NIGHT') {
+    return fromYesterday ? nowMinutes < 7 * 60 + 30 : nowMinutes >= 19 * 60 + 30;
+  }
+  if (code === 'DAY') {
+    return !fromYesterday && (
+      (nowMinutes >= 7 * 60 + 30 && nowMinutes < 11 * 60 + 30) ||
+      (nowMinutes >= 13 * 60 + 30 && nowMinutes < 17 * 60)
+    );
+  }
+  if (code === 'SPLIT') {
+    return fromYesterday
+      ? (nowMinutes >= 5 * 60 + 30 && nowMinutes < 7 * 60 + 30)
+      : (nowMinutes >= 16 * 60 + 30 && nowMinutes < 22 * 60 + 30);
+  }
+  if (code === 'MORNING') {
+    return !fromYesterday && nowMinutes >= 7 * 60 + 30 && nowMinutes < 15 * 60 + 30;
+  }
+  if (code === 'ELEVEN_7') {
+    return !fromYesterday && nowMinutes >= 11 * 60 + 30 && nowMinutes < 19 * 60 + 30;
+  }
+  // 兜底解析数据库 timeDesc
   const def = shiftDefMap.value[cell.shiftCode];
   const timeText = String(def?.timeDesc || cell.timeDesc || '');
   const ranges = timeText.match(/(\d{1,2}:\d{2})\s*[-~至]\s*(\d{1,2}:\d{2})/g);
@@ -550,33 +649,16 @@ const isShiftActiveAt = (cell: any, nowMinutes: number, fromYesterday = false): 
       const start = toMin(m[1]);
       const end = toMin(m[2]);
       if (start <= end) {
-        // 普通白班段（如 08:00-16:30 或两头班早段 05:30-07:30）
         if (!fromYesterday && nowMinutes >= start && nowMinutes < end) return true;
-        // 昨日两头班次日凌晨段（如 05:30-07:30）
         if (fromYesterday && end <= 8 * 60 && nowMinutes >= start && nowMinutes < end) return true;
       } else {
-        // 跨夜班次（如 22:30-07:30）
         if (!fromYesterday && nowMinutes >= start) return true;
         if (fromYesterday && nowMinutes < end) return true;
       }
     }
     return false;
   }
-  // 无明确时间配置时的临床默认兜底
-  const label = String(cell.shortName || cell.shiftName || '');
-  if (/夜/.test(label)) {
-    return fromYesterday ? nowMinutes < 8 * 60 : nowMinutes >= 22 * 60;
-  }
-  if (/两头/.test(label)) {
-    return fromYesterday
-      ? (nowMinutes >= 5 * 60 + 30 && nowMinutes < 7 * 60 + 30)
-      : (nowMinutes >= 16 * 60 + 30 && nowMinutes < 22 * 60 + 30);
-  }
-  if (/日七/.test(label)) {
-    return !fromYesterday && nowMinutes >= 7 * 60 && nowMinutes < 17 * 60;
-  }
-  // 常规日班 / 主班 / 护士长 / 早班：默认 08:00 - 17:00
-  return !fromYesterday && nowMinutes >= 8 * 60 && nowMinutes < 17 * 60;
+  return false;
 };
 
 const formatBedDesc = (cell: any) => {
@@ -586,17 +668,23 @@ const formatBedDesc = (cell: any) => {
   return '';
 };
 
+const levelWeight = (lvl?: string) => {
+  const m = String(lvl || '').match(/N(\d)/i);
+  return m ? Number(m[1]) : 0;
+};
+
 const onDutyNowList = computed(() => {
   const todayObj = todayDayObj.value;
   if (!todayObj) return [];
-  const d = new Date(nowTick.value);
-  const nowMinutes = d.getHours() * 60 + d.getMinutes();
+  const nowMinutes = activeMinutes.value;
   const todayDate = todayObj.date;
   const yesterdayDate = addDays(todayDate, -1);
   const list: any[] = [];
   const seen = new Set<number>();
 
   for (const r of rows.value) {
+    // 护理员不归入护理治疗/管床在岗
+    if (r.role === 'CARE_WORKER') continue;
     const todayCell = r.cells?.[todayDate];
     if (todayCell && isWorkCell(todayCell) && isShiftActiveAt(todayCell, nowMinutes, false)) {
       seen.add(r.nurseId);
@@ -604,10 +692,14 @@ const onDutyNowList = computed(() => {
       list.push({
         nurseId: r.nurseId,
         realName: r.realName,
+        role: r.role,
+        nurseLevel: r.nurseLevel,
         shiftCode: todayCell.shiftCode,
         shiftLabel: todayCell.shortName || todayCell.shiftName,
         color: def?.color || '#10b981',
         bedDesc: formatBedDesc(todayCell),
+        dutyGroupName: todayCell.dutyGroupName || '',
+        remark: todayCell.remark || '',
         isLeader: Boolean(todayCell.isLeader)
       });
       continue;
@@ -619,15 +711,111 @@ const onDutyNowList = computed(() => {
       list.push({
         nurseId: r.nurseId,
         realName: r.realName,
+        role: r.role,
+        nurseLevel: r.nurseLevel,
         shiftCode: yestCell.shiftCode,
         shiftLabel: `${yestCell.shortName || yestCell.shiftName}(昨跨夜)`,
         color: def?.color || '#6366f1',
         bedDesc: formatBedDesc(yestCell),
+        dutyGroupName: yestCell.dutyGroupName || '',
+        remark: yestCell.remark || '',
         isLeader: Boolean(yestCell.isLeader)
       });
     }
   }
   return list;
+});
+
+// 1. 统筹 / 医嘱（不管床）：护士长、主班（或标注了 日主 的顶班护士）
+const onDutyCoordList = computed(() =>
+  onDutyNowList.value
+    .filter(item => item.role === 'HEAD_NURSE' || item.role === 'PRIMARY_DUTY' || /日主/.test(item.remark))
+    .map(item => ({
+      ...item,
+      roleLabel: item.role === 'HEAD_NURSE' ? '护士长' : '主班(医嘱统筹)'
+    }))
+);
+
+// 2. 一线管床（治疗 / 护理 / 医嘱执行），按时段清晰标出主接管与辅助
+const onDutyBedsideList = computed(() => {
+  const m = activeMinutes.value;
+  const isEvening = m >= 17 * 60 && m < 19 * 60 + 30;
+  const isNight = m >= 19 * 60 + 30 || m < 7 * 60 + 30;
+  const bedside = onDutyNowList.value.filter(
+    item => item.role !== 'HEAD_NURSE' && item.role !== 'PRIMARY_DUTY'
+  );
+  return bedside
+    .map(item => {
+      const code = String(item.shiftCode || '').toUpperCase();
+      let isPrimary = true;
+      let dutyTag = '';
+      if (isEvening) {
+        if (code === 'DAY_7' || code === 'ELEVEN_7') {
+          dutyTag = '全区主责';
+        } else if (code === 'SPLIT') {
+          isPrimary = false;
+          dutyTag = '辅助';
+        }
+      } else if (isNight) {
+        if (code === 'NIGHT') {
+          dutyTag = '全区主责';
+        } else if (code === 'SPLIT') {
+          isPrimary = false;
+          dutyTag = '辅助';
+        }
+      } else if (code === 'SPLIT') {
+        isPrimary = false;
+        dutyTag = '辅助衔接';
+      }
+      return { ...item, isPrimary, dutyTag };
+    })
+    .sort((a, b) => {
+      if (a.isPrimary !== b.isPrimary) return a.isPrimary ? -1 : 1;
+      return String(a.dutyGroupName || 'z').localeCompare(String(b.dutyGroupName || 'z'));
+    });
+});
+
+const bedsideLayerTitle = computed(() => {
+  const m = activeMinutes.value;
+  if (m >= 17 * 60 && m < 19 * 60 + 30) return '一线全区值守（日七主 + 两头辅）';
+  if (m >= 19 * 60 + 30 || m < 7 * 60 + 30) return '一线全区值守（夜班主 + 两头辅）';
+  if (m >= 11 * 60 + 30 && m < 13 * 60 + 30) return '午休值守（日班午休中）';
+  return '一线管床（治疗 / 护理 / 医嘱执行）';
+});
+
+// 👑 当前负责人自动推算：★显式指定 > 护士长在岗 > 主班/日主在岗 > 一线主责最高能级
+const currentLeader = computed(() => {
+  const explicit = onDutyNowList.value.find(i => i.isLeader);
+  if (explicit) return { realName: explicit.realName, title: '★ 指定当班负责人' };
+  const head = onDutyNowList.value.find(i => i.role === 'HEAD_NURSE');
+  if (head) return { realName: head.realName, title: '护士长' };
+  const primaryDuty = onDutyNowList.value.find(i => i.role === 'PRIMARY_DUTY' || /日主/.test(i.remark));
+  if (primaryDuty) return { realName: primaryDuty.realName, title: '主班统筹' };
+  const primaryBedside = onDutyBedsideList.value
+    .filter(i => i.isPrimary)
+    .sort((a, b) => levelWeight(b.nurseLevel) - levelWeight(a.nurseLevel));
+  if (primaryBedside.length > 0) {
+    return { realName: primaryBedside[0].realName, title: `${primaryBedside[0].shiftLabel}主值班` };
+  }
+  return null;
+});
+
+// 🔄 今日交接链条文案（严格还原真实 19B 交接业务）
+const handoverChainText = computed(() => {
+  const todayObj = todayDayObj.value;
+  if (!todayObj) return '';
+  const d = todayObj.date;
+  const findNames = (codes: string[]) =>
+    rows.value
+      .filter(r => r.role !== 'CARE_WORKER' && r.cells?.[d] && codes.includes(String(r.cells[d].shiftCode || '').toUpperCase()))
+      .map(r => r.realName);
+
+  const day7 = findNames(['DAY_7', 'ELEVEN_7']);
+  const split = findNames(['SPLIT']);
+  const night = findNames(['NIGHT']);
+  const p1 = `17:00 日班交 → 日七主责(${day7.join('、') || '未排'})${split.length ? ` + 两头辅助(${split.join('、')})` : ''}`;
+  const p2 = `19:30 全交 → 夜班(${night.join('、') || '未排'})`;
+  return `${p1}  ⇒  ${p2}`;
 });
 
 const onDutyNowIdSet = computed(() => new Set(onDutyNowList.value.map(item => item.nurseId)));
@@ -923,20 +1111,26 @@ const submitSwap = async () => {
 };
 
 // ===== 同步今日排班到床位 =====
-const handleSyncBeds = async () => {
+const handleSyncBedsWithMode = async (mode: string) => {
   const today = todayStr();
+  const modeDesc: Record<string, string> = {
+    DAY: '白班 4 组分床模式（按责1~责4管床范围分配，自动排除主班/护士长/护理员）',
+    EVENING: '傍晚全区接管模式（将全病区床位同步给当日日七主责 + 两头班辅助）',
+    NIGHT: '夜班全区值守模式（将全病区床位同步给当日夜班主责 + 两头班辅助）'
+  };
   await ElMessageBox.confirm(
-    `将按今日（${today}）排班表中的责任组/管床范围，重新绑定本病区床位与在院患者归属，是否继续？`,
+    `将按今日（${today}）${modeDesc[mode] || modeDesc.DAY}，重新同步本病区床位与在院患者归属，是否继续？`,
     '同步排班到床位',
     { type: 'warning' }
   );
   const res: any = await request.post('/admin/schedule/sync-beds', {
     wardId: selectedWardId.value,
     scheduleDate: today,
-    replaceAll: true
+    replaceAll: true,
+    syncMode: mode
   });
   ElMessage.success(
-    `同步完成：${res.nurseCount || 0} 位当班医护，已绑定 ${res.bedBoundCount || 0} 张床位（含 ${res.patientBoundCount || 0} 位在院病患）`
+    `同步完成：${res.nurseCount || 0} 位当班责任护士，已绑定 ${res.bedBoundCount || 0} 张床位（含 ${res.patientBoundCount || 0} 位在院病患）`
   );
 };
 
@@ -1284,6 +1478,78 @@ onBeforeUnmount(() => {
   color: #92400e;
   display: flex;
   align-items: center;
+}
+.slot-switcher {
+  display: flex;
+  gap: 4px;
+}
+.slot-btn {
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #475569;
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 12px;
+  cursor: pointer;
+}
+.slot-btn.active {
+  background: #10b981;
+  border-color: #10b981;
+  color: #ffffff;
+  font-weight: 600;
+}
+.layer-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.layer-tag {
+  flex-shrink: 0;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 4px 8px;
+  border-radius: 6px;
+  margin-top: 2px;
+}
+.layer-tag.coord {
+  background: #f1f5f9;
+  color: #475569;
+  border: 1px solid #cbd5e1;
+}
+.layer-tag.bedside {
+  background: #dcfce7;
+  color: #166534;
+  border: 1px solid #86efac;
+}
+.duty-nurse-chip.coord {
+  border-color: #cbd5e1;
+  background: #f8fafc;
+}
+.duty-nurse-chip.aux-duty {
+  border-style: dashed;
+  border-color: #f59e0b;
+  background: #fffbeb;
+}
+.dn-role-pill {
+  font-size: 10px;
+  color: #b45309;
+  background: #fef3c7;
+  padding: 0 5px;
+  border-radius: 6px;
+  font-weight: 600;
+}
+.handover-chain {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed #a7f3d0;
+  font-size: 12px;
+  color: #334155;
+  line-height: 1.5;
+}
+.hc-label {
+  font-weight: 700;
+  color: #047857;
 }
 .is-weekend {
   background: #fafafa;
