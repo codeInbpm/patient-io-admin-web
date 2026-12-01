@@ -51,7 +51,7 @@ let noticeTimer: number | undefined;
 onMounted(() => {
   notice.refresh();
   wardStore.loadWards();
-  noticeTimer = window.setInterval(() => notice.refresh(), 60000);
+  noticeTimer = window.setInterval(() => notice.refresh(), 30000);
   window.addEventListener('keydown', onGlobalKeydown);
 });
 

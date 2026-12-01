@@ -29,6 +29,12 @@ const routes: RouteRecordRaw[] = [
         meta: { title: '数据概览看板', perm: 'dashboard:view', roles: CLINICAL }
       },
       {
+        path: '/fluid-report',
+        name: 'FluidReport',
+        component: () => import('../views/fluid-report/index.vue'),
+        meta: { title: '出入量汇总报表', perm: 'record:view', roles: CLINICAL }
+      },
+      {
         path: '/feedback',
         name: 'Feedback',
         component: () => import('../views/feedback/index.vue'),
@@ -110,13 +116,13 @@ const routes: RouteRecordRaw[] = [
         path: '/bed',
         name: 'Bed',
         component: () => import('../views/bed/index.vue'),
-        meta: { title: '床位管理', perm: 'bed:manage', roles: ADMIN_ONLY }
+        meta: { title: '床位管理', perm: 'bed:manage', roles: ['SUPER_ADMIN', 'HOSPITAL_ADMIN', 'HEAD_NURSE'] }
       },
       {
         path: '/nurse',
         name: 'Nurse',
         component: () => import('../views/nurse/index.vue'),
-        meta: { title: '护士长/护士档案', perm: 'nurse:manage', roles: ADMIN_ONLY }
+        meta: { title: '护士长/护士档案', perm: 'nurse:manage', roles: ['SUPER_ADMIN', 'HOSPITAL_ADMIN', 'HEAD_NURSE'] }
       },
       {
         path: '/hospital',
@@ -176,7 +182,7 @@ const router = createRouter({
 
 // 全局路由守卫
 router.beforeEach(async (to, _from, next) => {
-  document.title = `${to.meta.title || '管理后台'} | 出入量记录多租户系统`;
+  document.title = `${to.meta.title || '管理后台'} | 夜婷护记`;
   const token = localStorage.getItem('admin_token');
 
   if (!token && to.path !== '/login') {

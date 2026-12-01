@@ -34,6 +34,11 @@
           <template #title><span>数据概览看板</span></template>
         </el-menu-item>
 
+        <el-menu-item index="/fluid-report" v-if="can('record:view')">
+          <el-icon><Document /></el-icon>
+          <template #title><span>出入量汇总报表</span></template>
+        </el-menu-item>
+
         <el-menu-item index="/rounds" v-if="can('rounds:view')">
           <el-icon><Tickets /></el-icon>
           <template #title><span>夜查房登记</span></template>
@@ -200,7 +205,7 @@ const activeRoute = computed(() => route.path);
 
 const can = (code: string) => hasPerm(code);
 const showClinical = computed(() =>
-  hasAnyPerm('dashboard:view', 'handover:view', 'rounds:view', 'infusion:view', 'feedback:view')
+  hasAnyPerm('dashboard:view', 'record:view', 'handover:view', 'rounds:view', 'infusion:view', 'feedback:view')
 );
 const showPatient = computed(() =>
   hasAnyPerm('patient:view', 'assignment:view', 'alert:view')
@@ -214,6 +219,7 @@ const showSystem = computed(() => hasAnyPerm('role:view', 'account:view', 'audit
 
 const ROUTE_PERMS: Record<string, string> = {
   '/dashboard': 'dashboard:view',
+  '/fluid-report': 'record:view',
   '/rounds': 'rounds:view',
   '/handover': 'handover:view',
   '/special-handover': 'handover:view',

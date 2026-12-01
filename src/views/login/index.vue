@@ -79,16 +79,16 @@
 
         <dl class="hero-stats">
           <div class="stat">
-            <dt>12</dt>
-            <dd>家院区接入</dd>
+            <dt>7-7 制</dt>
+            <dd>24h 临床闭环质控</dd>
           </div>
           <div class="stat">
-            <dt>86</dt>
-            <dd>个病区在线</dd>
+            <dt>多租户</dt>
+            <dd>院区数据严格隔离</dd>
           </div>
           <div class="stat">
-            <dt>3.2k</dt>
-            <dd>今日出入量记录</dd>
+            <dt>全链路</dt>
+            <dd>移动 + PC 实时同步</dd>
           </div>
         </dl>
 
@@ -371,8 +371,8 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive } from 'vue';
-import { useRouter } from 'vue-router';
+import { ref, reactive, onMounted } from 'vue';
+import { useRouter, useRoute } from 'vue-router';
 import { ElMessage, FormInstance } from 'element-plus';
 import {
   User,
@@ -388,13 +388,28 @@ import request from '../../utils/request';
 import { setPermissions } from '../../utils/auth';
 
 const router = useRouter();
+const route = useRoute();
 const loginForm = ref<FormInstance>();
 const loading = ref(false);
+const LAST_TENANT_KEY = 'last_login_tenant';
 
 const param = reactive({
   tenant: '',
   username: '',
   password: ''
+});
+
+onMounted(() => {
+  // T3-04: 支持书签参数 ?tenant=xxx 自动带出，或自动回填本机上次登录的医院租户
+  const qTenant = typeof route.query.tenant === 'string' ? route.query.tenant.trim() : '';
+  if (qTenant) {
+    param.tenant = qTenant;
+  } else {
+    const remembered = localStorage.getItem(LAST_TENANT_KEY);
+    if (remembered) {
+      param.tenant = remembered;
+    }
+  }
 });
 
 const rules = {
@@ -439,6 +454,11 @@ const submitForm = () => {
         localStorage.setItem('active_hospital_id', String(res.hospitalId));
       } else {
         localStorage.setItem('active_hospital_id', '0');
+      }
+
+      // 记住本机上次成功登录的租户名称（平台管理员留空时不覆盖）
+      if (payload.tenant) {
+        localStorage.setItem(LAST_TENANT_KEY, payload.tenant);
       }
 
       ElMessage.success(`欢迎您，${res.realName}`);

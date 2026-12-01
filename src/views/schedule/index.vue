@@ -85,6 +85,63 @@
       </div>
     </div>
 
+    <!-- 今日值守 & 此时在岗看板：一眼看清「现在是谁在岗」「今天是谁当班」，无需对照日历找 -->
+    <div class="on-duty-board" v-if="todayInView">
+      <div class="duty-panel now-panel">
+        <div class="duty-panel-head">
+          <div class="dp-title-row">
+            <span class="live-dot"></span>
+            <span class="dp-title">此时正在岗</span>
+            <el-tag size="small" type="success" effect="dark">{{ nowTimeLabel }}</el-tag>
+            <span class="dp-count">共 {{ onDutyNowList.length }} 人</span>
+          </div>
+          <span class="dp-sub">按班次时段实时匹配当前在岗人员</span>
+        </div>
+        <div class="duty-chips" v-if="onDutyNowList.length > 0">
+          <div
+            v-for="item in onDutyNowList"
+            :key="item.nurseId + '-' + item.shiftCode"
+            class="duty-nurse-chip now"
+          >
+            <span class="dn-name">{{ item.realName }}</span>
+            <span v-if="item.isLeader" class="mark-star" title="当班负责人">★</span>
+            <span class="dn-shift" :style="{ background: item.color || '#10b981' }">{{ item.shiftLabel }}</span>
+            <span class="dn-bed" v-if="item.bedDesc">{{ item.bedDesc }}</span>
+          </div>
+        </div>
+        <div class="duty-empty" v-else>当前时段暂无匹配在岗排班（可能尚未排班或处于换班空隙）</div>
+      </div>
+
+      <div class="duty-panel today-panel">
+        <div class="duty-panel-head">
+          <div class="dp-title-row">
+            <span class="dp-title">📅 今日当班总览</span>
+            <el-tag size="small" type="primary" effect="plain">{{ todayDayObj?.shortDate }} {{ todayDayObj?.weekLabel }}</el-tag>
+            <span class="dp-count">出勤 {{ todayWorkTotal }} 人</span>
+          </div>
+        </div>
+        <div class="today-groups" v-if="todayShiftGroups.length > 0">
+          <div class="tg-row" v-for="g in todayShiftGroups" :key="g.shiftCode">
+            <span class="tg-shift" :style="{ borderColor: g.color, color: g.color }">
+              {{ g.shiftLabel }} ({{ g.members.length }})
+            </span>
+            <div class="tg-members">
+              <span v-for="m in g.members" :key="m.nurseId" class="tg-person">
+                <b>{{ m.realName }}</b>
+                <span v-if="m.isLeader" class="mark-star">★</span>
+                <span v-if="m.bedDesc" class="tg-bed">({{ m.bedDesc }})</span>
+              </span>
+            </div>
+          </div>
+        </div>
+        <div class="duty-empty" v-else>今日暂未安排出勤班次</div>
+      </div>
+    </div>
+    <div class="not-today-tip" v-else-if="days.length > 0">
+      <span>当前正在查看非本周排班（{{ weekStart }} ~ {{ weekEnd }}），</span>
+      <el-button link type="primary" size="small" @click="goThisWeek">一键回到本周查看今日当班 ›</el-button>
+    </div>
+
     <!-- 主排班矩阵 -->
     <div class="matrix-wrap" v-loading="loading">
       <table class="sched-table" v-if="days.length > 0">
@@ -100,7 +157,10 @@
               class="col-day"
               :class="{ 'is-today': d.isToday, 'is-weekend': d.isWeekend }"
             >
-              <div class="day-week">{{ d.weekLabel }}</div>
+              <div class="day-week-row">
+                <span class="day-week">{{ d.weekLabel }}</span>
+                <span v-if="d.isToday" class="today-pill">今日</span>
+              </div>
               <div class="day-date">{{ d.shortDate }}</div>
             </th>
             <th class="col-stat">本周出勤</th>
@@ -141,6 +201,7 @@
                       {{ row.cells[d.date].shortName || row.cells[d.date].shiftName }}
                       <span v-if="row.cells[d.date].isLeader" class="mark-star" title="当班负责人">★</span>
                       <span v-if="row.cells[d.date].isBackup" class="mark-tri" title="备班">▲</span>
+                      <span v-if="d.isToday && onDutyNowIdSet.has(row.nurseId)" class="now-badge">在岗</span>
                     </span>
                     <span
                       v-if="row.cells[d.date].dutyGroupName || row.cells[d.date].bedRange"
@@ -409,7 +470,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import request from '../../utils/request';
 import { useDict } from '../../utils/dict';
@@ -439,6 +500,169 @@ const dutyGroups = ref<any[]>([]);
 const rows = ref<any[]>([]);
 
 const workShifts = computed(() => shifts.value.filter(s => s.isWorkShift));
+
+// ===== 今日当班 & 此时正在岗实时计算 =====
+const nowTick = ref(Date.now());
+let clockTimer: number | undefined;
+
+const nowTimeLabel = computed(() => {
+  const d = new Date(nowTick.value);
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+});
+
+const todayDayObj = computed(() => days.value.find(d => d.isToday) || null);
+const todayInView = computed(() => Boolean(todayDayObj.value));
+
+const shiftDefMap = computed(() => {
+  const map: Record<string, any> = {};
+  for (const s of shifts.value) {
+    map[s.shiftCode] = s;
+  }
+  return map;
+});
+
+const isWorkCell = (cell: any): boolean => {
+  if (!cell) return false;
+  const def = shiftDefMap.value[cell.shiftCode];
+  if (def && def.isWorkShift !== undefined) {
+    return Boolean(def.isWorkShift);
+  }
+  const name = String(cell.shortName || cell.shiftName || '');
+  return !/^(休|病假|年休|事假|产假|调休|OFF|REST)$/i.test(name.trim());
+};
+
+/**
+ * 解析班次时段文本（如 "08:00-16:30"、"22:30-07:30"、"16:30-22:30 / 05:30-07:30"）
+ * 判断当前分钟数是否落在该班次工作时间内
+ */
+const isShiftActiveAt = (cell: any, nowMinutes: number, fromYesterday = false): boolean => {
+  const def = shiftDefMap.value[cell.shiftCode];
+  const timeText = String(def?.timeDesc || cell.timeDesc || '');
+  const ranges = timeText.match(/(\d{1,2}:\d{2})\s*[-~至]\s*(\d{1,2}:\d{2})/g);
+  const toMin = (hhmm: string) => {
+    const [h, m] = hhmm.split(':').map(Number);
+    return h * 60 + m;
+  };
+  if (ranges && ranges.length > 0) {
+    for (const r of ranges) {
+      const m = r.match(/(\d{1,2}:\d{2})\s*[-~至]\s*(\d{1,2}:\d{2})/);
+      if (!m) continue;
+      const start = toMin(m[1]);
+      const end = toMin(m[2]);
+      if (start <= end) {
+        // 普通白班段（如 08:00-16:30 或两头班早段 05:30-07:30）
+        if (!fromYesterday && nowMinutes >= start && nowMinutes < end) return true;
+        // 昨日两头班次日凌晨段（如 05:30-07:30）
+        if (fromYesterday && end <= 8 * 60 && nowMinutes >= start && nowMinutes < end) return true;
+      } else {
+        // 跨夜班次（如 22:30-07:30）
+        if (!fromYesterday && nowMinutes >= start) return true;
+        if (fromYesterday && nowMinutes < end) return true;
+      }
+    }
+    return false;
+  }
+  // 无明确时间配置时的临床默认兜底
+  const label = String(cell.shortName || cell.shiftName || '');
+  if (/夜/.test(label)) {
+    return fromYesterday ? nowMinutes < 8 * 60 : nowMinutes >= 22 * 60;
+  }
+  if (/两头/.test(label)) {
+    return fromYesterday
+      ? (nowMinutes >= 5 * 60 + 30 && nowMinutes < 7 * 60 + 30)
+      : (nowMinutes >= 16 * 60 + 30 && nowMinutes < 22 * 60 + 30);
+  }
+  if (/日七/.test(label)) {
+    return !fromYesterday && nowMinutes >= 7 * 60 && nowMinutes < 17 * 60;
+  }
+  // 常规日班 / 主班 / 护士长 / 早班：默认 08:00 - 17:00
+  return !fromYesterday && nowMinutes >= 8 * 60 && nowMinutes < 17 * 60;
+};
+
+const formatBedDesc = (cell: any) => {
+  if (cell.dutyGroupName && cell.bedRange) return `${cell.dutyGroupName}·${cell.bedRange}床`;
+  if (cell.dutyGroupName) return cell.dutyGroupName;
+  if (cell.bedRange) return `${cell.bedRange}床`;
+  return '';
+};
+
+const onDutyNowList = computed(() => {
+  const todayObj = todayDayObj.value;
+  if (!todayObj) return [];
+  const d = new Date(nowTick.value);
+  const nowMinutes = d.getHours() * 60 + d.getMinutes();
+  const todayDate = todayObj.date;
+  const yesterdayDate = addDays(todayDate, -1);
+  const list: any[] = [];
+  const seen = new Set<number>();
+
+  for (const r of rows.value) {
+    const todayCell = r.cells?.[todayDate];
+    if (todayCell && isWorkCell(todayCell) && isShiftActiveAt(todayCell, nowMinutes, false)) {
+      seen.add(r.nurseId);
+      const def = shiftDefMap.value[todayCell.shiftCode];
+      list.push({
+        nurseId: r.nurseId,
+        realName: r.realName,
+        shiftCode: todayCell.shiftCode,
+        shiftLabel: todayCell.shortName || todayCell.shiftName,
+        color: def?.color || '#10b981',
+        bedDesc: formatBedDesc(todayCell),
+        isLeader: Boolean(todayCell.isLeader)
+      });
+      continue;
+    }
+    const yestCell = r.cells?.[yesterdayDate];
+    if (!seen.has(r.nurseId) && yestCell && isWorkCell(yestCell) && isShiftActiveAt(yestCell, nowMinutes, true)) {
+      seen.add(r.nurseId);
+      const def = shiftDefMap.value[yestCell.shiftCode];
+      list.push({
+        nurseId: r.nurseId,
+        realName: r.realName,
+        shiftCode: yestCell.shiftCode,
+        shiftLabel: `${yestCell.shortName || yestCell.shiftName}(昨跨夜)`,
+        color: def?.color || '#6366f1',
+        bedDesc: formatBedDesc(yestCell),
+        isLeader: Boolean(yestCell.isLeader)
+      });
+    }
+  }
+  return list;
+});
+
+const onDutyNowIdSet = computed(() => new Set(onDutyNowList.value.map(item => item.nurseId)));
+
+const todayShiftGroups = computed(() => {
+  const todayObj = todayDayObj.value;
+  if (!todayObj) return [];
+  const todayDate = todayObj.date;
+  const groupMap = new Map<string, { shiftCode: string; shiftLabel: string; color: string; members: any[] }>();
+  for (const r of rows.value) {
+    const cell = r.cells?.[todayDate];
+    if (!cell || !isWorkCell(cell)) continue;
+    const key = cell.shiftCode || cell.shortName || cell.shiftName;
+    if (!groupMap.has(key)) {
+      const def = shiftDefMap.value[cell.shiftCode];
+      groupMap.set(key, {
+        shiftCode: key,
+        shiftLabel: cell.shortName || cell.shiftName,
+        color: def?.color || '#2563eb',
+        members: []
+      });
+    }
+    groupMap.get(key)!.members.push({
+      nurseId: r.nurseId,
+      realName: r.realName,
+      bedDesc: formatBedDesc(cell),
+      isLeader: Boolean(cell.isLeader)
+    });
+  }
+  return Array.from(groupMap.values());
+});
+
+const todayWorkTotal = computed(() =>
+  todayShiftGroups.value.reduce((sum, g) => sum + g.members.length, 0)
+);
 
 const groupedRows = computed(() => {
   const result: { role: string; label: string; items: any[] }[] = [];
@@ -766,6 +990,13 @@ const formatDateTime = (v?: string) => (v ? String(v).replace('T', ' ').slice(0,
 onMounted(async () => {
   await loadWards();
   await loadWeek();
+  clockTimer = window.setInterval(() => {
+    nowTick.value = Date.now();
+  }, 60000);
+});
+
+onBeforeUnmount(() => {
+  if (clockTimer) window.clearInterval(clockTimer);
 });
 </script>
 
@@ -884,6 +1115,175 @@ onMounted(async () => {
 }
 .is-today {
   background: #eff6ff !important;
+  border-left: 2px solid #3b82f6 !important;
+  border-right: 2px solid #3b82f6 !important;
+}
+.sched-table thead th.is-today {
+  background: #dbeafe !important;
+  color: #1d4ed8 !important;
+  border-top: 2px solid #3b82f6 !important;
+}
+.day-week-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+}
+.today-pill {
+  font-size: 11px;
+  font-weight: 700;
+  color: #ffffff;
+  background: #2563eb;
+  padding: 1px 6px;
+  border-radius: 10px;
+  line-height: 1.4;
+}
+.now-badge {
+  display: inline-block;
+  margin-left: 4px;
+  font-size: 10px;
+  font-weight: 700;
+  color: #ffffff;
+  background: #10b981;
+  padding: 0 5px;
+  border-radius: 8px;
+  vertical-align: middle;
+}
+
+/* 顶部此时在岗 & 今日当班总览看板 */
+.on-duty-board {
+  display: grid;
+  grid-template-columns: 1fr 1.25fr;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.duty-panel {
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  padding: 12px 16px;
+}
+.now-panel {
+  background: linear-gradient(135deg, #ecfdf5 0%, #ffffff 70%);
+  border-color: #a7f3d0;
+}
+.today-panel {
+  background: linear-gradient(135deg, #eff6ff 0%, #ffffff 70%);
+  border-color: #bfdbfe;
+}
+.duty-panel-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 10px;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.dp-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.live-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #10b981;
+  box-shadow: 0 0 0 4px rgba(16, 185, 129, 0.2);
+}
+.dp-title {
+  font-size: 14px;
+  font-weight: 700;
+  color: #0f172a;
+}
+.dp-count {
+  font-size: 12px;
+  color: #475569;
+  font-weight: 600;
+}
+.dp-sub {
+  font-size: 12px;
+  color: #64748b;
+}
+.duty-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.duty-nurse-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  background: #ffffff;
+  border: 1px solid #a7f3d0;
+  border-radius: 20px;
+  font-size: 13px;
+  box-shadow: 0 1px 2px rgba(16, 185, 129, 0.08);
+}
+.dn-name {
+  font-weight: 700;
+  color: #0f172a;
+}
+.dn-shift {
+  font-size: 11px;
+  color: #ffffff;
+  padding: 1px 6px;
+  border-radius: 10px;
+  font-weight: 600;
+}
+.dn-bed {
+  font-size: 11px;
+  color: #475569;
+}
+.today-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.tg-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 12px;
+}
+.tg-shift {
+  flex-shrink: 0;
+  border: 1px solid;
+  border-radius: 6px;
+  padding: 1px 7px;
+  font-weight: 600;
+  background: #ffffff;
+  min-width: 68px;
+  text-align: center;
+}
+.tg-members {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  color: #1e293b;
+  line-height: 1.6;
+}
+.tg-bed {
+  color: #64748b;
+  font-size: 11px;
+  margin-left: 2px;
+}
+.duty-empty {
+  font-size: 12px;
+  color: #64748b;
+  padding: 6px 0;
+}
+.not-today-tip {
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  border-radius: 8px;
+  padding: 8px 14px;
+  margin-bottom: 12px;
+  font-size: 13px;
+  color: #92400e;
+  display: flex;
+  align-items: center;
 }
 .is-weekend {
   background: #fafafa;

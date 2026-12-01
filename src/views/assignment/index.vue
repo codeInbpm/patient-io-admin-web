@@ -16,13 +16,18 @@
           在岗责任护士管床负荷统计（{{ includeCrossWardNurses ? '全院在岗' : '本病区在岗' }} {{ activeNurseList.length }} 人）
           <span class="load-threshold-tip">建议上限 {{ MAX_NURSE_LOAD }} 人/班，超限将触发二次确认</span>
         </div>
-        <el-checkbox v-model="includeCrossWardNurses" size="small" @change="fetchNurses">
-          包含跨病区支援护士
-        </el-checkbox>
+        <div style="display: flex; align-items: center; gap: 14px;">
+          <el-checkbox v-model="onlyTodayScheduled" size="small">
+            只看今日排班在岗（{{ todayScheduledNurseIds.size }} 人）
+          </el-checkbox>
+          <el-checkbox v-model="includeCrossWardNurses" size="small" @change="fetchNurses">
+            包含跨病区支援护士
+          </el-checkbox>
+        </div>
       </div>
-      <div class="nurse-cards" v-if="activeNurseList.length > 0">
+      <div class="nurse-cards" v-if="displayNurseList.length > 0">
         <el-card
-          v-for="nurse in activeNurseList"
+          v-for="nurse in displayNurseList"
           :key="nurse.id"
           shadow="hover"
           class="nurse-card"
@@ -33,6 +38,7 @@
         >
           <div class="n-name">
             {{ nurse.realName }} <span class="n-job">({{ nurse.jobNumber }})</span>
+            <el-tag v-if="todayScheduledNurseIds.has(nurse.id)" type="success" size="small" effect="plain" style="margin-left: 4px;">今日当班</el-tag>
             <el-tag v-if="getNursePatientCount(nurse.id) > MAX_NURSE_LOAD" type="danger" size="small" effect="dark" style="margin-left: 4px;">超负荷</el-tag>
           </div>
           <div class="n-count">
@@ -385,6 +391,39 @@ watch(selectedWardId, (wid) => {
   }
 });
 
+const onlyTodayScheduled = ref(false);
+const todayScheduledNurseIds = ref<Set<number>>(new Set());
+
+const displayNurseList = computed(() => {
+  if (!onlyTodayScheduled.value || todayScheduledNurseIds.value.size === 0) {
+    return activeNurseList.value;
+  }
+  return activeNurseList.value.filter((n: any) => todayScheduledNurseIds.value.has(n.id));
+});
+
+const fetchTodaySchedule = async () => {
+  todayScheduledNurseIds.value = new Set();
+  if (!selectedWardId.value) return;
+  try {
+    const d = new Date();
+    const pad = (n: number) => (n < 10 ? `0${n}` : `${n}`);
+    const today = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+    const res = (await request.get('/admin/schedule/week', {
+      params: { wardId: selectedWardId.value, startDate: today, endDate: today }
+    })) as any;
+    const ids = new Set<number>();
+    const list = Array.isArray(res?.items) ? res.items : (Array.isArray(res) ? res : []);
+    list.forEach((item: any) => {
+      if (item.nurseId && item.shiftCode && item.shiftCode !== 'OFF' && item.shiftCode !== 'REST') {
+        ids.add(Number(item.nurseId));
+      }
+    });
+    todayScheduledNurseIds.value = ids;
+  } catch {
+    // 排班拉取失败不影响主分配流程
+  }
+};
+
 const fetchNurses = async () => {
   if (includeCrossWardNurses.value || !selectedWardId.value) {
     const res = (await request.get('/nurses/manage-list')) as any;
@@ -403,7 +442,8 @@ const fetchWardAllData = async () => {
 
   const [visualBeds] = await Promise.all([
     request.get(`/beds/visual-matrix/${selectedWardId.value}`) as Promise<any>,
-    fetchNurses()
+    fetchNurses(),
+    fetchTodaySchedule()
   ]);
 
   bedTableList.value = visualBeds.map((b: any) => {

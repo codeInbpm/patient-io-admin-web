@@ -63,6 +63,13 @@
         <kbd class="cmd-kbd">{{ isMac ? '⌘K' : 'Ctrl K' }}</kbd>
       </button>
 
+      <!-- 告警提示音开关（T3-03） -->
+      <el-tooltip :content="notice.soundEnabled ? '高优告警提示音：已开启（点击静音）' : '高优告警提示音：已静音（点击开启）'" placement="bottom">
+        <button class="icon-btn sound-btn" type="button" @click="notice.toggleSound()" aria-label="切换告警提示音">
+          <span class="sound-emoji">{{ notice.soundEnabled ? '🔔' : '🔕' }}</span>
+        </button>
+      </el-tooltip>
+
       <!-- 告警铃铛：只显示未关闭数量，点击进入告警中心 -->
       <div class="bell-wrap" @click="goAlerts">
         <el-tooltip :content="notice.alertsOpen > 0 ? `${notice.alertsOpen} 条告警待处理` : '暂无待处理告警'" placement="bottom">

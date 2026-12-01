@@ -243,6 +243,13 @@
         <el-form-item label="排序权重">
           <el-input-number v-model="wardForm.sortOrder" :min="0" :max="999" />
         </el-form-item>
+        <el-form-item label="24h 日结时间">
+          <el-select v-model="wardForm.ioCutoffHour" style="width: 100%;">
+            <el-option :value="7" label="07:00（7-7 制 · 当日07:00~次日07:00，推荐）" />
+            <el-option :value="8" label="08:00（8-8 制 · 当日08:00~次日08:00）" />
+            <el-option :value="0" label="00:00（自然日 · 当日00:00~23:59）" />
+          </el-select>
+        </el-form-item>
         <el-form-item label="启用状态">
           <el-switch v-model="wardForm.status" :active-value="1" :inactive-value="0" active-text="正常启用" inactive-text="停用" />
         </el-form-item>
@@ -351,6 +358,7 @@ const wardForm = reactive({
   department: '7号楼',
   roomNo: '',
   sortOrder: 0,
+  ioCutoffHour: 7,
   status: 1
 });
 
@@ -435,6 +443,7 @@ const handleEditWard = (row: any) => {
     department: bName,
     roomNo: row.roomNo || '',
     sortOrder: row.sortOrder || 0,
+    ioCutoffHour: row.ioCutoffHour !== undefined && row.ioCutoffHour !== null ? Number(row.ioCutoffHour) : 7,
     status: row.status !== undefined ? Number(row.status) : 1
   });
   wardDialogVisible.value = true;

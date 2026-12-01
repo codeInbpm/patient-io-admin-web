@@ -421,6 +421,26 @@
               </div>
             </div>
           </div>
+
+          <!-- T3-06: 病区体液平衡质控风险分布（弥补全院总入-总出正负抵消盲区） -->
+          <div class="qc-risk-strip">
+            <div class="qc-cell ok" @click="router.push('/fluid-report')">
+              <span class="qc-lbl">体液平衡正常</span>
+              <b class="qc-num">{{ Math.max((overview.needIoPatientCount || overview.inPatientCount || 0) - (overview.todayAbnormalCount || 0), 0) }} 人</b>
+            </div>
+            <div class="qc-cell danger" @click="router.push('/alerts')">
+              <span class="qc-lbl">出入量异常预警</span>
+              <b class="qc-num">{{ overview.todayAbnormalCount || 0 }} 人</b>
+            </div>
+            <div class="qc-cell info" @click="router.push({ path: '/patient', query: { hasTube: '1' } })">
+              <span class="qc-lbl">留置管路监护</span>
+              <b class="qc-num">{{ overview.tubePatientCount || 0 }} 人</b>
+            </div>
+            <div class="qc-cell warn" @click="router.push('/feedback')">
+              <span class="qc-lbl">待核对反馈</span>
+              <b class="qc-num">{{ focusFeedbacks.length }} 条</b>
+            </div>
+          </div>
         </div>
       </el-col>
 
@@ -1850,4 +1870,33 @@ onBeforeUnmount(() => {
 .text-primary { color: #3b82f6; }
 .text-muted { color: #64748b; }
 .font-bold { font-weight: 700; }
+
+.qc-risk-strip {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 10px;
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px dashed #e2e8f0;
+}
+.qc-cell {
+  border-radius: 10px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  cursor: pointer;
+  transition: transform 0.15s ease;
+}
+.qc-cell:hover { transform: translateY(-1px); }
+.qc-cell.ok { background: #ecfdf5; border: 1px solid #a7f3d0; }
+.qc-cell.ok .qc-num { color: #059669; }
+.qc-cell.danger { background: #fef2f2; border: 1px solid #fecaca; }
+.qc-cell.danger .qc-num { color: #dc2626; }
+.qc-cell.info { background: #eff6ff; border: 1px solid #bfdbfe; }
+.qc-cell.info .qc-num { color: #2563eb; }
+.qc-cell.warn { background: #fffbeb; border: 1px solid #fde68a; }
+.qc-cell.warn .qc-num { color: #d97706; }
+.qc-lbl { font-size: 11px; color: #64748b; }
+.qc-num { font-size: 16px; font-weight: 700; }
 </style>
