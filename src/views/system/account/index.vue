@@ -181,6 +181,7 @@ interface Account {
   userId: number;
   loginName: string;
   realName: string;
+  hospitalId?: number;
   hospitalName?: string;
   department?: string;
   wardName?: string;
@@ -197,6 +198,7 @@ const SCOPE_LABELS: Record<string, string> = {
 };
 
 const roles = ref<RoleItem[]>([]);
+const drawerRoles = ref<RoleItem[]>([]);
 const wards = ref<any[]>([]);
 const rows = ref<Account[]>([]);
 const total = ref(0);
@@ -223,15 +225,20 @@ const grant = reactive({
 const canManage = computed(() => hasPerm('account:manage'));
 const canReset = computed(() => hasPerm('account:reset-pwd'));
 
-const grantableRoles = computed(() => roles.value.filter(r => r.roleCode !== 'SUPER_ADMIN' || isSuperAdmin()));
-const grantRoleNames = computed(() =>
-  grant.roleIds.map(id => roles.value.find(r => r.id === id)?.roleName).filter(Boolean).join(' + ')
-);
+const grantableRoles = computed(() => {
+  const source = drawerRoles.value.length ? drawerRoles.value : roles.value;
+  return source.filter(r => r.roleCode !== 'SUPER_ADMIN' || isSuperAdmin());
+});
+const grantRoleNames = computed(() => {
+  const source = drawerRoles.value.length ? drawerRoles.value : roles.value;
+  return grant.roleIds.map(id => source.find(r => r.id === id)?.roleName).filter(Boolean).join(' + ');
+});
 const mergedScope = computed(() => {
+  const source = drawerRoles.value.length ? drawerRoles.value : roles.value;
   const widths: Record<string, number> = { SELF: 1, WARD: 2, DEPT: 3, HOSPITAL: 4, ALL: 5 };
   let widest = 'SELF';
   grant.roleIds.forEach(id => {
-    const r = roles.value.find(x => x.id === id);
+    const r = source.find(x => x.id === id);
     if (r && (widths[r.dataScope] || 0) > (widths[widest] || 0)) widest = r.dataScope;
   });
   return SCOPE_LABELS[widest] || widest;
@@ -290,6 +297,14 @@ const openGrant = async (row: Account) => {
   grant.roleIds = [];
   grant.wardIds = [];
   grant.effectiveTo = '';
+  drawerRoles.value = roles.value;
+  if (isSuperAdmin() && row.hospitalId && Number(row.hospitalId) > 0) {
+    try {
+      drawerRoles.value = ((await request.get('/admin/roles', { params: { hospitalId: row.hospitalId } })) as any) || roles.value;
+    } catch {
+      drawerRoles.value = roles.value;
+    }
+  }
   try {
     const current = ((await request.get(`/admin/accounts/${row.userType}/${row.userId}/roles`)) as any) || [];
     grant.roleIds = current.filter((r: RoleItem) => r.status === 1).map((r: RoleItem) => Number(r.roleId || r.id));

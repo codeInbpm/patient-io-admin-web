@@ -139,7 +139,7 @@
 import { ref, reactive, computed } from 'vue';
 import { useRouter } from 'vue-router';
 import { Platform, SwitchButton, Key, Bell, Fold, Expand, Search, Location } from '@element-plus/icons-vue';
-import { ElMessageBox, FormInstance } from 'element-plus';
+import { ElMessage, ElMessageBox, FormInstance } from 'element-plus';
 import request from '../utils/request';
 import { useNoticeStore } from '../store/notice';
 import { useWardStore } from '../store/ward';
@@ -225,7 +225,7 @@ const handleSubmitPwd = () => {
         confirmButtonText: '确定',
         type: 'success',
         callback: () => {
-          handleLogout();
+          doLogout(false);
         }
       });
     } catch (e: any) {
@@ -262,10 +262,26 @@ const goAlerts = () => {
   router.push('/alerts');
 };
 
-const handleLogout = () => {
+const doLogout = (showToast = true) => {
   wardStore.reset();
   localStorage.clear();
+  if (showToast) {
+    ElMessage.success('已安全退出登录');
+  }
   router.push('/login');
+};
+
+const handleLogout = async () => {
+  try {
+    await ElMessageBox.confirm('确定要退出当前登录账号吗？', '退出登录', {
+      confirmButtonText: '确定退出',
+      cancelButtonText: '取消',
+      type: 'warning'
+    });
+  } catch {
+    return;
+  }
+  doLogout(true);
 };
 </script>
 

@@ -10,6 +10,25 @@
         </div>
       </template>
 
+      <div v-if="canSwitchHospital" class="hospital-filter">
+        <el-select
+          v-model="selectedHospitalId"
+          size="small"
+          filterable
+          placeholder="选择查看范围"
+          style="width: 100%"
+          @change="onHospitalChange"
+        >
+          <el-option :value="0" label="平台通用（内置 / 平台自建）" />
+          <el-option
+            v-for="h in hospitals"
+            :key="h.id"
+            :value="h.id"
+            :label="h.hospitalName"
+          />
+        </el-select>
+      </div>
+
       <div class="role-list" v-loading="loading">
         <div
           v-for="r in roles"
@@ -20,7 +39,8 @@
           <div class="role-name">
             <span>{{ r.roleName }}</span>
             <el-tag v-if="r.builtin === 1" size="small" type="info" effect="plain">内置</el-tag>
-            <el-tag v-else size="small" type="warning" effect="plain">自建</el-tag>
+            <el-tag v-else-if="!r.hospitalId || r.hospitalId === 0" size="small" type="primary" effect="plain">平台自建</el-tag>
+            <el-tag v-else size="small" type="warning" effect="plain">院内自建</el-tag>
             <el-tag v-if="r.status !== 1" size="small" type="danger" effect="plain">停用</el-tag>
           </div>
           <div class="role-sub">
@@ -29,7 +49,7 @@
             <span>{{ r.permCount || 0 }} 项权限</span>
           </div>
         </div>
-        <el-empty v-if="!loading && roles.length === 0" description="尚未初始化角色，请先执行 migration_rbac.sql" :image-size="70" />
+        <el-empty v-if="!loading && roles.length === 0" description="当前范围暂无角色" :image-size="70" />
       </div>
     </el-card>
 
@@ -38,19 +58,22 @@
         <div class="panel-head">
           <span class="panel-title">{{ active?.roleName || '权限矩阵' }}</span>
           <el-tag v-if="active" size="small" effect="plain">{{ active.roleCode }}</el-tag>
+          <el-tag v-if="active" size="small" :type="active.hospitalId ? 'warning' : 'info'" effect="plain">
+            {{ ownerLabel(active) }}
+          </el-tag>
           <span v-if="active" class="scope-text">数据范围：{{ scopeLabel(active.dataScope) }}</span>
           <div class="grow"></div>
-          <el-button v-if="active && active.builtin !== 1" size="small" @click="openEdit">编辑角色</el-button>
-          <el-button v-if="active" size="small" @click="copyRole">复制为新角色</el-button>
+          <el-button v-if="canEditActive" size="small" @click="openEdit">编辑角色</el-button>
+          <el-button v-if="active && canManage" size="small" @click="copyRole">复制为新角色</el-button>
           <el-button
-            v-if="active && active.builtin !== 1 && canManage"
+            v-if="canEditActive"
             size="small"
-            :type="active.status === 1 ? 'danger' : 'success'"
+            :type="active!.status === 1 ? 'danger' : 'success'"
             plain
             @click="toggleRole"
-          >{{ active.status === 1 ? '停用' : '启用' }}</el-button>
+          >{{ active!.status === 1 ? '停用' : '启用' }}</el-button>
           <el-button
-            v-if="active && !isProtected && canManage"
+            v-if="canDeleteActive"
             size="small"
             type="danger"
             plain
@@ -64,8 +87,19 @@
       </div>
 
       <template v-else>
-        <el-alert v-if="active.builtin === 1" type="warning" :closable="false" show-icon class="builtin-tip">
-          内置角色的权限不可修改（如需调整请「复制为新角色」后编辑）。除超级管理员外，内置角色可以删除。
+        <el-alert v-if="isLockedBuiltin" type="warning" :closable="false" show-icon class="builtin-tip">
+          超级管理员与医院管理员为系统核心内置角色，权限不可修改（如需调整请「复制为新角色」后编辑）。
+        </el-alert>
+        <el-alert v-else-if="active.builtin === 1" type="info" :closable="false" show-icon class="builtin-tip">
+          <template v-if="canSwitchHospital && selectedHospitalId === 0">
+            当前正在配置平台默认权限模板，保存后对未单独定制该角色的医院生效。
+          </template>
+          <template v-else>
+            可直接勾选并保存该内置角色的权限，修改仅对当前医院生效，不影响其他医院。
+          </template>
+        </el-alert>
+        <el-alert v-else-if="(!active.hospitalId || active.hospitalId === 0) && !superAdmin" type="info" :closable="false" show-icon class="builtin-tip">
+          该角色为平台通用自建角色，仅平台超级管理员可修改或删除（如需院内定制请「复制为新角色」）。
         </el-alert>
         <div class="role-desc">{{ active.roleDesc || '暂无说明' }}</div>
 
@@ -86,7 +120,7 @@
                 v-for="p in mod.items"
                 :key="p.permCode"
                 :model-value="selected.includes(p.permCode)"
-                :disabled="readonly"
+                :disabled="readonly || isPermRestricted(p.permCode)"
                 @change="(v: any) => togglePerm(p.permCode, !!v)"
               >
                 <span class="perm-label">{{ p.permName }}</span>
@@ -108,6 +142,17 @@
 
     <el-dialog v-model="dialogVisible" :title="form.id ? '编辑角色' : '新建角色'" width="480px">
       <el-form :model="form" label-width="90px">
+        <el-form-item v-if="canSwitchHospital && !form.id" label="归属医院" required>
+          <el-select v-model="form.hospitalId" filterable style="width: 100%">
+            <el-option :value="0" label="平台通用（所有医院可用）" />
+            <el-option
+              v-for="h in hospitals"
+              :key="h.id"
+              :value="h.id"
+              :label="h.hospitalName"
+            />
+          </el-select>
+        </el-form-item>
         <el-form-item label="角色编码" required>
           <el-input v-model="form.roleCode" :disabled="!!form.id" placeholder="大写字母开头，如 WARD_CLERK" />
         </el-form-item>
@@ -116,7 +161,7 @@
         </el-form-item>
         <el-form-item label="数据范围">
           <el-select v-model="form.dataScope" style="width: 100%">
-            <el-option v-for="s in scopeOptions" :key="s.value" :label="s.label" :value="s.value" />
+            <el-option v-for="s in availableScopeOptions" :key="s.value" :label="s.label" :value="s.value" />
           </el-select>
         </el-form-item>
         <el-form-item label="说明">
@@ -138,7 +183,7 @@
 import { computed, onMounted, reactive, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import request from '../../../utils/request';
-import { hasPerm } from '../../../utils/auth';
+import { hasPerm, isSuperAdmin } from '../../../utils/auth';
 
 interface Role {
   id: number;
@@ -146,10 +191,18 @@ interface Role {
   roleName: string;
   roleDesc?: string;
   dataScope: string;
+  hospitalId?: number;
+  hospitalName?: string;
   builtin: number;
   status: number;
   userCount?: number;
   permCount?: number;
+}
+
+interface HospitalItem {
+  id: number;
+  hospitalName: string;
+  hospitalCode?: string;
 }
 
 interface Perm {
@@ -189,6 +242,8 @@ const scopeOptions = [
 
 const roles = ref<Role[]>([]);
 const perms = ref<Perm[]>([]);
+const hospitals = ref<HospitalItem[]>([]);
+const selectedHospitalId = ref<number>(0);
 const activeId = ref<number>(0);
 const selected = ref<string[]>([]);
 const original = ref<string[]>([]);
@@ -198,10 +253,17 @@ const saving = ref(false);
 const dialogVisible = ref(false);
 const copyPerms = ref(true);
 
+const superAdmin = computed(() => isSuperAdmin());
+const boundHospitalId = computed(() => Number(localStorage.getItem('admin_hospital_id') || 0));
+const canSwitchHospital = computed(() => superAdmin.value && boundHospitalId.value <= 0);
 const canManage = computed(() => hasPerm('role:manage'));
+const availableScopeOptions = computed(() =>
+  superAdmin.value ? scopeOptions : scopeOptions.filter(s => s.value !== 'ALL')
+);
 
 const form = reactive<any>({
   id: null,
+  hospitalId: 0,
   roleCode: '',
   roleName: '',
   roleDesc: '',
@@ -211,8 +273,32 @@ const form = reactive<any>({
 const active = computed(() => roles.value.find(r => r.id === activeId.value) || null);
 /** 内置超级管理员是唯一的「不可删除」角色 */
 const PROTECTED_CODE = 'SUPER_ADMIN';
+/** 超级管理员与医院管理员内置角色权限锁定，不可直接修改 */
+const LOCKED_PERM_CODES = new Set(['SUPER_ADMIN', 'HOSPITAL_ADMIN']);
 const isProtected = computed(() => active.value?.roleCode === PROTECTED_CODE);
-const readonly = computed(() => !active.value || active.value.builtin === 1 || !canManage.value);
+const isLockedBuiltin = computed(() => !!active.value && active.value.builtin === 1 && LOCKED_PERM_CODES.has(active.value.roleCode));
+const isPlatformRole = (r: Role | null) => !r || !r.hospitalId || Number(r.hospitalId) === 0;
+/** 编辑角色元信息（名称/描述/范围）与启停：仅限自建角色 */
+const canEditActive = computed(() => {
+  if (!active.value || !canManage.value || active.value.builtin === 1) return false;
+  if (isPlatformRole(active.value) && !superAdmin.value) return false;
+  return true;
+});
+/** 修改权限矩阵：除内置 SUPER_ADMIN / HOSPITAL_ADMIN 外，超管与医院管理员均可直接修改 */
+const canEditPerms = computed(() => {
+  if (!active.value || !canManage.value) return false;
+  if (active.value.builtin === 1) {
+    return !LOCKED_PERM_CODES.has(active.value.roleCode);
+  }
+  if (isPlatformRole(active.value) && !superAdmin.value) return false;
+  return true;
+});
+const canDeleteActive = computed(() => {
+  if (!active.value || !canManage.value || isProtected.value) return false;
+  if ((active.value.builtin === 1 || isPlatformRole(active.value)) && !superAdmin.value) return false;
+  return true;
+});
+const readonly = computed(() => !canEditPerms.value);
 const dirty = computed(() => {
   const a = [...selected.value].sort().join(',');
   const b = [...original.value].sort().join(',');
@@ -241,6 +327,13 @@ const groupedPerms = computed(() => {
 
 const scopeLabel = (v?: string) => scopeOptions.find(s => s.value === v)?.label || v || '-';
 
+const ownerLabel = (r: Role) => {
+  if (!r.hospitalId || Number(r.hospitalId) === 0) return '平台通用';
+  if (r.hospitalName) return r.hospitalName;
+  const hit = hospitals.value.find(h => Number(h.id) === Number(r.hospitalId));
+  return hit ? hit.hospitalName : '本院专属';
+};
+
 const isModuleChecked = (mod: { items: Perm[] }) => mod.items.every(p => selected.value.includes(p.permCode));
 const isModuleIndeterminate = (mod: { items: Perm[] }) => {
   const n = countChecked(mod);
@@ -248,14 +341,35 @@ const isModuleIndeterminate = (mod: { items: Perm[] }) => {
 };
 const countChecked = (mod: { items: Perm[] }) => mod.items.filter(p => selected.value.includes(p.permCode)).length;
 
+const fetchHospitals = async () => {
+  if (!canSwitchHospital.value) return;
+  try {
+    hospitals.value = ((await request.get('/admin/hospitals')) as any) || [];
+  } catch {
+    hospitals.value = [];
+  }
+};
+
+const onHospitalChange = async () => {
+  activeId.value = 0;
+  selected.value = [];
+  original.value = [];
+  await fetchRoles();
+};
+
 const fetchRoles = async (keep = false) => {
   loading.value = true;
   try {
-    roles.value = ((await request.get('/admin/roles')) as any) || [];
+    const params = canSwitchHospital.value ? { hospitalId: selectedHospitalId.value } : undefined;
+    roles.value = ((await request.get('/admin/roles', { params })) as any) || [];
     if (!keep || !roles.value.some(r => r.id === activeId.value)) {
       const first = roles.value[0];
       if (first) await selectRole(first);
-      else activeId.value = 0;
+      else {
+        activeId.value = 0;
+        selected.value = [];
+        original.value = [];
+      }
     }
   } finally {
     loading.value = false;
@@ -277,7 +391,8 @@ const selectRole = async (role: Role) => {
   activeId.value = role.id;
   permLoading.value = true;
   try {
-    const codes = ((await request.get(`/admin/roles/${role.id}/permissions`)) as any) || [];
+    const params = canSwitchHospital.value ? { hospitalId: selectedHospitalId.value } : undefined;
+    const codes = ((await request.get(`/admin/roles/${role.id}/permissions`, { params })) as any) || [];
     selected.value = [...codes];
     original.value = [...codes];
   } finally {
@@ -285,8 +400,13 @@ const selectRole = async (role: Role) => {
   }
 };
 
+const PLATFORM_ONLY_PERMS = new Set(['hospital:manage']);
+const isPermRestricted = (code: string) => !superAdmin.value && PLATFORM_ONLY_PERMS.has(code);
+const filterAssignablePerms = (codes: string[]) =>
+  superAdmin.value ? codes : codes.filter(c => !PLATFORM_ONLY_PERMS.has(c));
+
 const togglePerm = (code: string, on: boolean) => {
-  if (readonly.value) return;
+  if (readonly.value || isPermRestricted(code)) return;
   if (on) {
     if (!selected.value.includes(code)) selected.value.push(code);
   } else {
@@ -296,7 +416,7 @@ const togglePerm = (code: string, on: boolean) => {
 
 const toggleModule = (mod: { items: Perm[] }, on: boolean) => {
   if (readonly.value) return;
-  const codes = mod.items.map(p => p.permCode);
+  const codes = mod.items.map(p => p.permCode).filter(c => !isPermRestricted(c));
   if (on) {
     codes.forEach(c => {
       if (!selected.value.includes(c)) selected.value.push(c);
@@ -325,9 +445,15 @@ const savePerms = async () => {
   }
   saving.value = true;
   try {
-    await request.post(`/admin/roles/${active.value.id}/permissions`, { permCodes: selected.value });
+    const finalPerms = filterAssignablePerms(selected.value);
+    const body: any = { permCodes: finalPerms };
+    if (canSwitchHospital.value) {
+      body.hospitalId = selectedHospitalId.value;
+    }
+    await request.post(`/admin/roles/${active.value.id}/permissions`, body);
     ElMessage.success('权限已保存');
-    original.value = [...selected.value];
+    selected.value = [...finalPerms];
+    original.value = [...finalPerms];
     await fetchRoles(true);
   } finally {
     saving.value = false;
@@ -335,7 +461,14 @@ const savePerms = async () => {
 };
 
 const openCreate = () => {
-  Object.assign(form, { id: null, roleCode: '', roleName: '', roleDesc: '', dataScope: 'WARD' });
+  Object.assign(form, {
+    id: null,
+    hospitalId: canSwitchHospital.value ? selectedHospitalId.value : undefined,
+    roleCode: '',
+    roleName: '',
+    roleDesc: '',
+    dataScope: 'WARD'
+  });
   copyPerms.value = true;
   dialogVisible.value = true;
 };
@@ -344,6 +477,7 @@ const openEdit = () => {
   if (!active.value) return;
   Object.assign(form, {
     id: active.value.id,
+    hospitalId: active.value.hospitalId ?? 0,
     roleCode: active.value.roleCode,
     roleName: active.value.roleName,
     roleDesc: active.value.roleDesc || '',
@@ -365,12 +499,14 @@ const suggestCode = (base: string) => {
 
 const copyRole = () => {
   if (!active.value) return;
+  const scope = !superAdmin.value && active.value.dataScope === 'ALL' ? 'HOSPITAL' : active.value.dataScope;
   Object.assign(form, {
     id: null,
+    hospitalId: canSwitchHospital.value ? selectedHospitalId.value : undefined,
     roleCode: suggestCode(active.value.roleCode),
     roleName: `${active.value.roleName}（副本）`,
     roleDesc: active.value.roleDesc || '',
-    dataScope: active.value.dataScope
+    dataScope: scope
   });
   copyPerms.value = true;
   dialogVisible.value = true;
@@ -400,12 +536,18 @@ const submitRole = async () => {
   saving.value = true;
   try {
     const payload: any = { ...form };
+    if (!canSwitchHospital.value) {
+      delete payload.hospitalId;
+    }
     if (!form.id && copyPerms.value) {
-      payload.permCodes = selected.value;
+      payload.permCodes = filterAssignablePerms(selected.value);
     }
     const saved = (await request.post('/admin/roles', payload)) as any;
     ElMessage.success('角色已保存');
     dialogVisible.value = false;
+    if (canSwitchHospital.value && saved?.hospitalId !== undefined && Number(saved.hospitalId) !== selectedHospitalId.value) {
+      selectedHospitalId.value = Number(saved.hospitalId);
+    }
     await fetchRoles(true);
     const target = roles.value.find(r => r.id === saved?.id);
     if (target) await selectRole(target);
@@ -455,7 +597,7 @@ const removeRole = async () => {
 };
 
 onMounted(async () => {
-  await fetchPerms();
+  await Promise.all([fetchHospitals(), fetchPerms()]);
   await fetchRoles();
 });
 </script>
@@ -476,8 +618,19 @@ onMounted(async () => {
 }
 .role-list-card :deep(.el-card__body) {
   flex: 1;
-  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
   padding: 8px;
+  min-height: 0;
+}
+.hospital-filter {
+  padding: 2px 2px 8px;
+  border-bottom: 1px solid #eef2f7;
+  margin-bottom: 6px;
+}
+.role-list {
+  flex: 1;
+  overflow-y: auto;
   min-height: 0;
 }
 .role-detail-card {
