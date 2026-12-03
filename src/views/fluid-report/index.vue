@@ -293,7 +293,7 @@ const formatRecordTime = (t: string) => {
 
 const fetchWards = async () => {
   try {
-    const list = (await request.get('/v1/wards/list', { params: { status: 1 } })) as any;
+    const list = (await request.get('/wards/list', { params: { status: 1 } })) as any;
     wardList.value = Array.isArray(list) ? list : [];
   } catch {
     wardList.value = [];
@@ -310,7 +310,7 @@ const fetchReport = async () => {
     if (selectedWardId.value) {
       payload.wardId = selectedWardId.value;
     }
-    const res = (await request.post('/v1/fluid-records/query', payload)) as any;
+    const res = (await request.post('/fluid-records/query', payload)) as any;
     rows.value = Array.isArray(res?.patientSummaries) ? res.patientSummaries : [];
     totalRecords.value = Number(res?.recordCount || 0);
   } catch (e) {
@@ -328,7 +328,7 @@ const openPrintPreview = async (row: any) => {
   printDialogVisible.value = true;
   printLoading.value = true;
   try {
-    printData.value = await request.get('/v1/fluid-records/daily-balance', {
+    printData.value = await request.get('/fluid-records/daily-balance', {
       params: { patientId: row.patientId, date: selectedDate.value }
     });
   } catch {
