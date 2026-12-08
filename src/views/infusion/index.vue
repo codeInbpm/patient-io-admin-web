@@ -59,98 +59,110 @@
 
     <!-- 正在滴注监护大屏卡片区（仅在有进行中补液时显式突出） -->
     <div class="active-monitor-section" v-if="displayActiveList.length > 0 && filterStatus !== 'COMPLETED'">
-      <div class="section-title">
-        <span class="pulse-dot"></span>
-        <span>病区实时补液监护 ({{ displayActiveList.length }}人正在滴注)</span>
-        <span class="sub-hint">按剩余时间升序，最紧急的排在最前</span>
+      <div class="section-head-row">
+        <div class="section-title">
+          <span class="pulse-dot"></span>
+          <span>病区实时补液监护 ({{ displayActiveList.length }}人正在滴注)</span>
+          <span class="sub-hint">按剩余时间升序，最紧急的排在最前</span>
+        </div>
+        <div class="urgent-pill" v-if="urgentCount > 0">
+          <span class="urgent-dot"></span>
+          <b>{{ urgentCount }} 组超时或即将结束</b>
+          <span class="urgent-detail">{{ urgentText }}</span>
+        </div>
       </div>
 
-      <div class="urgent-banner" v-if="urgentCount > 0">
-        <span class="urgent-dot"></span>
-        <b>{{ urgentCount }} 组补液已超时或即将结束</b>
-        <span>{{ urgentText }}</span>
-      </div>
+      <div class="monitor-grid">
+        <div
+          v-for="item in displayActiveList"
+          :key="item.id"
+          :class="['infusion-card', item.isTimeout ? 'is-timeout' : (item.remainingMinutes <= 15 ? 'is-warning' : '')]"
+        >
+          <div class="card-header">
+            <div class="bed-patient">
+              <span class="bed-tag">{{ item.bedNo }}</span>
+              <span class="patient-name">{{ item.patientName }}</span>
+            </div>
+            <el-tag :type="item.isTimeout ? 'danger' : (item.remainingMinutes <= 15 ? 'warning' : 'primary')" size="small" effect="light" round>
+              {{ item.isTimeout ? `已超时 ${formatMinsHM(item.remainingMinutes)}` : `剩 ${formatMinsHM(item.remainingMinutes)}` }}
+            </el-tag>
+          </div>
 
-      <el-row :gutter="16">
-        <el-col :xs="24" :sm="12" :md="8" :lg="6" v-for="item in displayActiveList" :key="item.id">
-          <div :class="['infusion-card', item.isTimeout ? 'is-timeout' : (item.remainingMinutes <= 15 ? 'is-warning' : '')]">
-            <div class="card-header">
-              <div class="bed-patient">
-                <span class="bed-tag">{{ item.bedNo }}</span>
-                <span class="patient-name">{{ item.patientName }}</span>
-              </div>
-              <el-tag :type="item.isTimeout ? 'danger' : (item.remainingMinutes <= 15 ? 'warning' : 'primary')" size="small">
-                {{ item.isTimeout ? `已超时 ${Math.abs(item.remainingMinutes)}分` : `剩 ${item.remainingMinutes}分` }}
-              </el-tag>
+          <div class="card-body">
+            <div class="detail-row">
+              <span class="label">容量/用法:</span>
+              <span class="val highlight">{{ item.capacity }} ml</span>
+              <span class="usage-badge">{{ dictLabel('infusion_usage', item.usageType, item.usageType) }}</span>
+            </div>
+            <div class="detail-row">
+              <span class="label">预计拔针:</span>
+              <span class="val">{{ formatTime(item.estimatedEndTime) }}</span>
+            </div>
+            <div class="detail-row" v-if="item.remark">
+              <span class="label">备注:</span>
+              <span class="val remark" :title="item.remark">{{ item.remark }}</span>
             </div>
 
-            <div class="card-body">
-              <div class="detail-row">
-                <span class="label">容量/用法:</span>
-                <span class="val highlight">{{ item.capacity }} ml</span>
-                <span class="usage-badge">{{ dictLabel('infusion_usage', item.usageType, item.usageType) }}</span>
+            <!-- 进度条 -->
+            <div class="progress-wrap">
+              <div class="progress-info">
+                <span>滴注进度</span>
+                <span>{{ item.progressPercent }}%</span>
               </div>
-              <div class="detail-row">
-                <span class="label">预计拔针:</span>
-                <span class="val">{{ formatTime(item.estimatedEndTime) }}</span>
-              </div>
-              <div class="detail-row" v-if="item.remark">
-                <span class="label">备注:</span>
-                <span class="val remark">{{ item.remark }}</span>
-              </div>
-
-              <!-- 进度条 -->
-              <div class="progress-wrap">
-                <div class="progress-info">
-                  <span>滴注进度</span>
-                  <span>{{ item.progressPercent }}%</span>
-                </div>
-                <el-progress
-                  :percentage="item.progressPercent"
-                  :status="item.isTimeout ? 'exception' : (item.remainingMinutes <= 15 ? 'warning' : '')"
-                  :stroke-width="8"
-                  :show-text="false"
-                />
-              </div>
-
-              <!-- 图片缩略图预览 -->
-              <div class="image-previews" v-if="item.imageUrls && item.imageUrls.length > 0">
-                <el-image
-                  v-for="(img, idx) in item.imageUrls"
-                  :key="idx"
-                  :src="img"
-                  :preview-src-list="item.imageUrls"
-                  fit="cover"
-                  class="preview-thumb"
-                  preview-teleported
-                />
-              </div>
-              <!-- F13 补液巡视摘要条 -->
-              <div class="patrol-bar" :class="{ 'patrol-due': item.needPatrol }">
-                <span v-if="item.needPatrol" class="patrol-warn">待巡视（已逾 {{ item.minutesSinceLastPatrol }} 分）</span>
-                <span v-else-if="item.patrolCount > 0">
-                  已巡视 {{ item.patrolCount }} 次 · {{ item.minutesSinceLastPatrol || 0 }} 分前
-                  <el-tag v-if="item.lastPatrolStatus === 'ABNORMAL'" type="danger" size="small" effect="plain" style="margin-left: 4px;">异常</el-tag>
-                </span>
-                <span v-else class="patrol-muted">尚未巡视</span>
-                <el-button link type="primary" size="small" @click="openPatrolHistory(item)">轨迹</el-button>
-              </div>
+              <el-progress
+                :percentage="item.progressPercent"
+                :status="item.isTimeout ? 'exception' : (item.remainingMinutes <= 15 ? 'warning' : '')"
+                :stroke-width="7"
+                :show-text="false"
+              />
             </div>
 
-            <div class="card-footer">
-              <span class="nurse-name">经办: {{ item.nurseName }}</span>
-              <div style="display: flex; gap: 6px;">
-                <el-button type="primary" plain size="small" @click="openPatrolDialog(item)">
-                  巡视打卡
-                </el-button>
-                <el-button type="danger" size="small" @click="openEndDialog(item)">
-                  拔针结束
-                </el-button>
-              </div>
+            <!-- 图片缩略图预览 -->
+            <div class="image-previews" v-if="item.imageUrls && item.imageUrls.length > 0">
+              <el-image
+                v-for="(img, idx) in item.imageUrls"
+                :key="idx"
+                :src="img"
+                :preview-src-list="item.imageUrls"
+                fit="cover"
+                class="preview-thumb"
+                preview-teleported
+              />
+            </div>
+            <!-- F13 补液巡视摘要条（异常优先高亮） -->
+            <div
+              class="patrol-bar"
+              :class="{ 'patrol-abnormal': item.lastPatrolStatus === 'ABNORMAL', 'patrol-due': item.needPatrol && item.lastPatrolStatus !== 'ABNORMAL' }"
+            >
+              <span v-if="item.lastPatrolStatus === 'ABNORMAL'" class="patrol-err">
+                上次巡视异常 · 已巡视 {{ item.patrolCount || 0 }} 次
+              </span>
+              <span v-else-if="item.needPatrol" class="patrol-warn">
+                待巡视（已逾 {{ formatMinsHM(item.minutesSinceLastPatrol) }}）
+              </span>
+              <span v-else-if="item.patrolCount > 0">
+                已巡视 {{ item.patrolCount }} 次 · {{ formatMinsHM(item.minutesSinceLastPatrol || 0) }}前正常
+              </span>
+              <span v-else class="patrol-muted">尚未巡视</span>
+              <el-button link type="primary" size="small" @click="openPatrolHistory(item)">
+                {{ item.patrolCount > 0 ? '巡视明细 ›' : '轨迹' }}
+              </el-button>
             </div>
           </div>
-        </el-col>
-      </el-row>
+
+          <div class="card-footer">
+            <span class="nurse-name">经办: {{ item.nurseName }}</span>
+            <div style="display: flex; gap: 6px;">
+              <el-button type="primary" plain size="small" round @click="openPatrolDialog(item)">
+                巡视打卡
+              </el-button>
+              <el-button type="danger" size="small" round @click="openEndDialog(item)">
+                拔针结束
+              </el-button>
+            </div>
+          </div>
+        </div>
+      </div>
     </div>
 
     <!-- 补液明细与历史档案表格 -->
@@ -452,10 +464,16 @@
           </template>
         </el-table-column>
         <el-table-column v-if="isColVisible('remark')" prop="remark" label="备注" min-width="150" show-overflow-tooltip />
-        <el-table-column label="操作" width="145" fixed="right" align="center">
+        <el-table-column label="操作" width="175" fixed="right" align="center">
           <template #default="{ row }">
-            <el-button type="primary" size="small" link @click="openPatrolHistory(row)">
+            <el-button
+              :type="row.lastPatrolStatus === 'ABNORMAL' ? 'danger' : 'primary'"
+              size="small"
+              link
+              @click="openPatrolHistory(row)"
+            >
               巡视({{ row.patrolCount || 0 }})
+              <span v-if="row.lastPatrolStatus === 'ABNORMAL'" style="margin-left: 2px; font-weight: 600;">·异常</span>
             </el-button>
             <el-button
               v-if="row.status === 'INFUSING'"
@@ -730,39 +748,55 @@
     </el-dialog>
 
     <!-- F13 巡视轨迹抽屉 -->
-    <el-drawer v-model="patrolDrawerVisible" title="补液巡视轨迹" size="420px">
-      <div v-if="currentPatrolItem" style="margin-bottom: 14px; padding: 10px 12px; background: #f8fafc; border-radius: 8px;">
-        <strong>{{ currentPatrolItem.bedNo }} · {{ currentPatrolItem.patientName }}</strong>
-        <div style="font-size: 12px; color: #64748b; margin-top: 4px;">
+    <el-drawer v-model="patrolDrawerVisible" title="补液巡视记录明细" size="440px">
+      <div v-if="currentPatrolItem" class="drawer-patient-card">
+        <div class="drawer-patient-top">
+          <strong>{{ currentPatrolItem.bedNo }} · {{ currentPatrolItem.patientName }}</strong>
+          <el-tag v-if="patrolAbnormalTotal > 0" type="danger" size="small" effect="light">
+            异常 {{ patrolAbnormalTotal }} 次
+          </el-tag>
+        </div>
+        <div class="drawer-patient-sub">
           计划容量 {{ currentPatrolItem.capacity }} ml · 开始 {{ currentPatrolItem.startTime }}
         </div>
       </div>
+
+      <div class="drawer-filter-bar" v-if="patrolLogs.length">
+        <span class="drawer-stat">共 {{ patrolLogs.length }} 次巡视</span>
+        <el-radio-group v-model="patrolLogFilter" size="small">
+          <el-radio-button label="ALL">全部 ({{ patrolLogs.length }})</el-radio-button>
+          <el-radio-button label="ABNORMAL">仅看异常 ({{ patrolAbnormalTotal }})</el-radio-button>
+        </el-radio-group>
+      </div>
+
       <div v-loading="patrolLoading">
-        <el-timeline v-if="patrolLogs.length">
+        <el-timeline v-if="filteredPatrolLogs.length">
           <el-timeline-item
-            v-for="p in patrolLogs"
+            v-for="p in filteredPatrolLogs"
             :key="p.id"
             :type="p.status === 'ABNORMAL' ? 'danger' : 'success'"
             :timestamp="p.patrolTime"
             placement="top"
           >
-            <div class="patrol-log-card">
+            <div :class="['patrol-log-card', p.status === 'ABNORMAL' ? 'is-abn' : '']">
               <div class="patrol-log-head">
-                <el-tag :type="p.status === 'ABNORMAL' ? 'danger' : 'success'" size="small">
-                  {{ p.status === 'ABNORMAL' ? '异常' : '正常' }}
+                <el-tag :type="p.status === 'ABNORMAL' ? 'danger' : 'success'" size="small" effect="light">
+                  {{ p.status === 'ABNORMAL' ? '发现异常' : '正常通畅' }}
                 </el-tag>
                 <span class="patrol-log-nurse">{{ p.nurseName || '当班护士' }}</span>
               </div>
               <div class="patrol-log-metrics">
-                <span v-if="p.dripRate != null">滴速：<strong>{{ p.dripRate }}</strong> 滴/分</span>
+                <span v-if="p.dripRate != null">
+                  滴速：<strong>{{ p.dripRate }}</strong> {{ p.dripUnit === 'ML_H' ? 'ml/h' : '滴/分' }}
+                </span>
                 <span v-if="p.remainingMl != null">剩余：<strong>{{ p.remainingMl }}</strong> ml</span>
               </div>
-              <div v-if="p.abnormalReason" class="patrol-log-abn">异常：{{ p.abnormalReason }}</div>
+              <div v-if="p.abnormalReason" class="patrol-log-abn">异常项：{{ p.abnormalReason }}</div>
               <div v-if="p.remark" class="patrol-log-remark">备注：{{ p.remark }}</div>
             </div>
           </el-timeline-item>
         </el-timeline>
-        <el-empty v-else description="暂无巡视打卡记录" :image-size="72" />
+        <el-empty v-else :description="patrolLogFilter === 'ABNORMAL' ? '暂无异常巡视记录' : '暂无巡视打卡记录'" :image-size="72" />
       </div>
     </el-drawer>
   </div>
@@ -1252,8 +1286,25 @@ const submitPatrol = async () => {
   }
 };
 
+const patrolLogFilter = ref<'ALL' | 'ABNORMAL'>('ALL');
+const patrolAbnormalTotal = computed(() => patrolLogs.value.filter(p => p.status === 'ABNORMAL').length);
+const filteredPatrolLogs = computed(() => {
+  if (patrolLogFilter.value === 'ABNORMAL') {
+    return patrolLogs.value.filter(p => p.status === 'ABNORMAL');
+  }
+  return patrolLogs.value;
+});
+
+const formatMinsHM = (mins: any) => {
+  const abs = Math.abs(Math.round(Number(mins || 0)));
+  const h = Math.floor(abs / 60);
+  const m = abs % 60;
+  return h > 0 ? `${h}小时${m}分` : `${m}分`;
+};
+
 const openPatrolHistory = async (item: any) => {
   currentPatrolItem.value = item;
+  patrolLogFilter.value = 'ALL';
   patrolDrawerVisible.value = true;
   patrolLoading.value = true;
   try {
@@ -1710,6 +1761,14 @@ onBeforeUnmount(() => {
   background: #fff7ed;
   border: 1px solid #fed7aa;
 }
+.patrol-bar.patrol-abnormal {
+  background: #fff1f2;
+  border: 1px solid #fecdd3;
+}
+.patrol-err {
+  color: #cf1322;
+  font-weight: 600;
+}
 .patrol-warn {
   color: #c2410c;
   font-weight: 600;
@@ -1717,12 +1776,47 @@ onBeforeUnmount(() => {
 .patrol-muted {
   color: #94a3b8;
 }
+.drawer-patient-card {
+  margin-bottom: 12px;
+  padding: 12px 14px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+}
+.drawer-patient-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 14px;
+  color: #1e293b;
+}
+.drawer-patient-sub {
+  font-size: 12px;
+  color: #64748b;
+  margin-top: 4px;
+}
+.drawer-filter-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 14px;
+}
+.drawer-stat {
+  font-size: 12px;
+  color: #64748b;
+}
 .patrol-log-card {
   background: #f8fafc;
   border: 1px solid #e2e8f0;
   border-radius: 8px;
-  padding: 8px 10px;
+  padding: 10px 12px;
   font-size: 12px;
+}
+.patrol-log-card.is-abn {
+  background: #fff9f9;
+  border-color: #fecdd3;
+  border-left: 4px solid #ef4444;
 }
 .patrol-log-head {
   display: flex;
@@ -1810,17 +1904,51 @@ onBeforeUnmount(() => {
 }
 
 .active-monitor-section {
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  padding: 16px 20px;
   margin-bottom: 16px;
+}
+
+.section-head-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 14px;
 }
 
 .section-title {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 16px;
+  font-size: 15px;
   font-weight: 600;
-  color: #1f2d3d;
-  margin-bottom: 12px;
+  color: #1e293b;
+}
+
+.urgent-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  background: #fff1f2;
+  border: 1px solid #fecdd3;
+  color: #9f1239;
+  border-radius: 20px;
+  padding: 4px 12px;
+  font-size: 12px;
+}
+
+.urgent-detail {
+  color: #be123c;
+}
+
+.monitor-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 320px));
+  gap: 14px;
 }
 
 .pulse-dot {
@@ -1846,23 +1974,27 @@ onBeforeUnmount(() => {
 
 .infusion-card {
   background: #ffffff;
-  border-radius: 8px;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
   padding: 14px;
-  margin-bottom: 16px;
-  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.05);
-  border-left: 5px solid #1677ff;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
+  border-left: 4px solid #1677ff;
   transition: all 0.2s ease;
+}
+
+.infusion-card:hover {
+  box-shadow: 0 6px 16px rgba(15, 23, 42, 0.08);
 }
 
 .infusion-card.is-warning {
   border-left-color: #e6a23c;
-  background-color: #fdf6ec;
+  background-color: #fffcf5;
 }
 
 .infusion-card.is-timeout {
-  border-left-color: #f56c6c;
-  background-color: #fef0f0;
-  animation: shake 2s infinite;
+  border-color: #fecdd3;
+  border-left: 4px solid #ef4444;
+  background-color: #fff9f9;
 }
 
 .card-header {

@@ -955,11 +955,12 @@ const maxTrendCount = computed(() => {
   return max;
 });
 
-const calcBarX = (idx: number) => {
+const calcBarX = (idx: number | string) => {
+  const i = Number(idx);
   const count = Math.max(trendData.value.length, 1);
-  if (count <= 7) return 55 + idx * 60;
+  if (count <= 7) return 55 + i * 60;
   const step = 410 / count;
-  return Math.round(45 + idx * step);
+  return Math.round(45 + i * step);
 };
 
 const calcBarY = (count: number) => {
